@@ -1,18 +1,11 @@
 # Face Attendance — Ứng dụng di động Flutter
 
-**Phiên bản:** 1.0.0 | **Cập nhật:** 14/01/2026 | **Trạng thái:** ✅ Phase 3 Hoàn thành
 
 Ứng dụng di động hiện đại sử dụng công nghệ nhận diện khuôn mặt để quản lý chấm công và theo dõi thời gian làm việc. Xây dựng bằng Flutter, ứng dụng này hỗ trợ các nền tảng Android và iOS với đồng bộ dữ liệu thời gian thực, xác thực an toàn và các tính năng quản lý nhân viên toàn diện.
 
 **Mục đích:** Hệ thống quản lý chấm công doanh nghiệp sử dụng công nghệ nhận diện khuôn mặt do AI cung cấp để tự động hóa check-in/check-out của nhân viên, theo dõi giờ làm việc, phát hiện vi phạm tự động, hợp lý hóa tính toán lương và ngăn chặn gian lận chấm công.
 
-**🎉 Tính năng mới (Phase 3):**
-- ✅ Hệ thống phát hiện và quản lý vi phạm chấm công tự động
-- ✅ Grace period & Monthly quota cho linh hoạt quản lý
-- ✅ Thông báo realtime khi có vi phạm
-- ✅ Dashboard theo dõi vi phạm cho User & Admin
-- ✅ Auto-checkout configuration
-- ✅ **Cấu hình Server động** - Người dùng có thể nhập IP/Port server riêng trước khi login
+
 
 ---
 
@@ -35,8 +28,6 @@
 ## Giới thiệu
 
 **Tên dự án:** Face Attendance  
-**Phiên bản:** 1.0.0  
-**Ngôn ngữ được hỗ trợ:** Tiếng Anh, Tiếng Việt  
 **Nền tảng đích:** Thiết bị di động Android/iOS
 
 ### Các mục tiêu chính
@@ -919,23 +910,6 @@ flutter build apk --release
 3. Chạy `flutter pub get` 
 4. Có thể test ngay - không cần config thêm
 
----
-
-## 🎯 Phase 3 Implementation Details
-
-
-### ✅ Hoàn thành (Flutter Frontend):
-- Models: AttendanceRule, MonthlyQuota, Violation
-- Services: RuleService, ViolationService
-- Widgets: QuotaIndicator, ViolationBadge, ViolationNotificationDialog
-- Pages: Updated identification_page, logs_page, config_time_page
-- Features: Violation detection, notifications, quota tracking
-
-### ⏳ Cần triển khai (Backend):
-- API Endpoints: `/api/v1/rules/*`, `/api/v1/violations/*`
-- Services: violation_service.py, rule_service.py, auto_checkout_service.py
-- Database: attendance_rules, employee_monthly_quota, attendance_violations tables
-- Cron jobs: Auto-checkout scheduler
 
 ---
 
