@@ -4,10 +4,12 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 // import '../../pages/homepage.dart'; // HomePage
 import '../pages/checkin_page.dart';
+import '../pages/server_config_page.dart';
 // import 'register_page.dart'; // RegisterPage
 import 'change_password_page.dart'; // ChangePasswordPage
 import '../globals.dart' as globals; // Chứa biến gIPAddress, gUserLogin
 import '../main.dart'; // FCMService
+import '../config/app_config.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -28,9 +30,9 @@ class _LoginPageState extends State<LoginPage> {
   @override
   void initState() {
     super.initState();
-    globals.gIPAddress = "192.168.1.164";
-    // globals.gIPAddress = "azvision.ai";
-    // globals.gIPAddress = "171.239.16.72";
+    // Server URL được quản lý tự động bởi AppConfig
+    // Debug mode: dùng DEV_SERVER
+    // Release mode: dùng PRODUCTION_SERVER
     FCMService.initFCM();
   }
 
@@ -287,6 +289,32 @@ class _LoginPageState extends State<LoginPage> {
                                 'Change Password',
                                 style: TextStyle(
                                   color: Colors.white,
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ),
+
+                            // Nút cấu hình server
+                            TextButton.icon(
+                              onPressed: () async {
+                                await Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const ServerConfigPage(),
+                                  ),
+                                );
+                                // Reload server config sau khi quay lại
+                                await AppConfig.reloadServerConfig();
+                              },
+                              icon: const Icon(
+                                Icons.settings,
+                                color: Colors.white70,
+                                size: 18,
+                              ),
+                              label: const Text(
+                                'Server Configuration',
+                                style: TextStyle(
+                                  color: Colors.white70,
                                   fontSize: 14,
                                 ),
                               ),

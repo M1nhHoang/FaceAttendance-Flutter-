@@ -3,7 +3,11 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'login_page/login_page.dart';
-import 'globals.dart' as globals; // Chứa biến gIPAddress, gUserLogin
+import 'pages/server_config_page.dart';
+import 'services/server_config_service.dart';
+import 'config/app_config.dart';
+import 'globals.dart' as globals;
+import 'utils/app_logger.dart';
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
     FlutterLocalNotificationsPlugin();
 
@@ -43,6 +47,9 @@ Future<void> main() async {
   // Init FCM + local notifications
   await FCMService.initFCM();
 
+  // Load server configuration
+  await AppConfig.reloadServerConfig();
+
   runApp(MyApp());
 }
 
@@ -51,9 +58,61 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       theme: ThemeData(primarySwatch: Colors.blue),
-      home: LoginPage(),
+      home: const AppInitializer(),
+      routes: {
+        '/login': (context) => LoginPage(),
+        '/server-config': (context) => const ServerConfigPage(),
+      },
       debugShowCheckedModeBanner: false,
     );
+  }
+}
+
+/// Widget để kiểm tra cấu hình server và điều hướng
+class AppInitializer extends StatefulWidget {
+  const AppInitializer({Key? key}) : super(key: key);
+
+  @override
+  State<AppInitializer> createState() => _AppInitializerState();
+}
+
+class _AppInitializerState extends State<AppInitializer> {
+  bool _isChecking = true;
+  bool _isConfigured = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkServerConfig();
+  }
+
+  Future<void> _checkServerConfig() async {
+    // Kiểm tra xem đã cấu hình server chưa
+    final isConfigured = await ServerConfigService.isConfigured();
+    
+    setState(() {
+      _isConfigured = isConfigured;
+      _isChecking = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isChecking) {
+      // Hiển thị loading trong khi kiểm tra
+      return const Scaffold(
+        body: Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
+    // Điều hướng dựa trên trạng thái cấu hình
+    if (_isConfigured) {
+      return LoginPage();
+    } else {
+      return const ServerConfigPage();
+    }
   }
 }
 
@@ -62,10 +121,10 @@ class FCMService {
     // Token
     String? token = await FirebaseMessaging.instance.getToken();
     globals.gFcmToken = token!;
-    print("📱 FCM Token: $token");
+    AppLogger.fcm("FCM Token: $token");
 
     FirebaseMessaging.instance.onTokenRefresh.listen((newToken) {
-      print("🔄 Token refreshed: $newToken");
+      AppLogger.fcm("Token refreshed: $newToken");
     });
 
     // Local notification init
@@ -78,7 +137,7 @@ class FCMService {
     await flutterLocalNotificationsPlugin.initialize(
       initializationSettings,
       onDidReceiveNotificationResponse: (details) {
-        print("📩 Notification tapped: ${details.payload}");
+        AppLogger.debug("Notification tapped: ${details.payload}");
       },
     );
 
@@ -102,7 +161,7 @@ class FCMService {
 
     // Lắng nghe foreground messages
     FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-      print("📩 Nhận thông báo: ${message.notification?.title}");
+      AppLogger.fcm("Nhận thông báo: ${message.notification?.title}");
 
       RemoteNotification? notification = message.notification;
       AndroidNotification? android = message.notification?.android;
@@ -129,7 +188,7 @@ class FCMService {
 
     // Background & terminated
     FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
-      print("📩 Notification opened: ${message.notification?.title}");
+      AppLogger.debug("Notification opened: ${message.notification?.title}");
     });
 
     FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);

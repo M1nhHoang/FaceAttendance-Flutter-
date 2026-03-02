@@ -108,9 +108,174 @@ Sau khi cài đặt, hãy kiểm tra:
 - [ ] Camera hoạt động bình thường
 - [ ] Đủ dung lượng lưu trữ (ít nhất 100MB)
 
+### 2.4 Cấu hình Server lần đầu 🆕
+
+**Quan trọng:** Trước khi đăng nhập, bạn cần cấu hình địa chỉ server mà app sẽ kết nối tới.
+
+#### 2.4.1 Khi nào cấu hình Server?
+
+**Lần đầu mở app:**
+- Màn hình "Cấu hình Server" sẽ tự động hiện ra
+- Bạn bắt buộc phải nhập thông tin server trước khi đăng nhập
+
+**Thay đổi server sau này:**
+- Vào màn hình Đăng nhập
+- Nhấn nút "Server Configuration" ở phía dưới
+- Nhập thông tin server mới
+
+#### 2.4.2 Lấy thông tin Server
+
+Liên hệ **IT Admin/Quản trị viên** của công ty để lấy:
+
+**Cách 1: Dùng IP (mạng local):**
+```
+Địa chỉ IP: 192.168.1.100
+Port: 8000
+```
+
+**Cách 2: Dùng Domain (Internet/Cloud):**
+```
+Domain: face.company.com
+Port: 5000
+```
+
+hoặc (nếu dùng port mặc định):
+```
+Domain: https://face.company.com
+Port: 443
+```
+
+#### 2.4.3 Nhập cấu hình Server
+
+> ℹ️ **Quan trọng:** Màn hình này **KHÔNG cần server đang chạy**. Bạn chỉ cần nhập thông tin và lưu. Server chỉ cần khi đăng nhập.
+
+**App hỗ trợ 2 cách cấu hình:**
+
+### 📌 **Cách 1: IP + Port** (Dành cho server local hoặc IP public)
+
+1. Mở app, màn hình **"Cấu hình Server"** sẽ hiện ra
+2. Chọn tab **"IP + Port"**
+3. **Nhập địa chỉ IP Server:**
+   - Ví dụ: `192.168.1.100`, `171.244.41.218`
+   - Dùng cho server local (mạng nội bộ) hoặc IP public
+4. **Nhập Port:**
+   - Ví dụ: `8000`, `5000`, `80`, `443`
+   - Phải là số từ 1-65535
+5. **Nhấn "Kiểm tra kết nối"** (TÙY CHỌN)
+   - Chỉ dùng để xác nhận server có đang chạy không
+   - ✅ Nếu thành công: Hiển thị "Kết nối thành công! ✓"
+   - ❌ Nếu thất bại: Vẫn có thể lưu và thử login sau
+   - **Lưu ý:** Nếu server chưa chạy, bỏ qua bước này và nhấn "Lưu" trực tiếp
+6. **Nhấn "Lưu và Tiếp tục"**
+   - Cấu hình được lưu vào thiết bị (offline, không cần server)
+   - Chuyển sang màn hình Đăng nhập
+
+---
+
+### 📌 **Cách 2: Domain** (Dành cho server cloud với domain)
+
+1. Mở app, màn hình **"Cấu hình Server"** sẽ hiện ra
+2. Chọn tab **"Domain"**
+3. **Nhập địa chỉ Domain đầy đủ:**
+   - Bao gồm `http://` hoặc `https://` và port nếu cần
+   - **Ví dụ:**
+     - `http://face.company.com` → Tự động dùng port 80
+     - `https://face.company.com` → Tự động dùng port 443
+     - `http://api.example.com:5000` → Port tùy chỉnh 5000
+     - `https://app.azvision.ai:8000` → HTTPS với port 8000
+4. **Nhấn "Kiểm tra kết nối"** (TÙY CHỌN)
+   - Xác nhận server có đang chạy không
+5. **Nhấn "Lưu và Tiếp tục"**
+   - App tự động parse domain ra IP và Port để lưu
+   - Chuyển sang màn hình Đăng nhập
+
+---
+
+#### 2.4.4 Lưu ý quan trọng
+
+> ✅ **CẤU HÌNH không cần server:**
+> - Nhập IP/Port và lưu hoạt động hoàn toàn offline
+> - Dữ liệu lưu vào thiết bị local (SharedPreferences)
+> - Có thể cấu hình trước khi server sẵn sàng
+
+> ⚠️ **LOGIN và các chức năng sau mới cần server:**
+> - Server phải chạy phần mềm Face Attendance Backend
+> - Endpoint `/api/v1/login` phải hoạt động
+> - Nếu server chưa chạy, bạn sẽ không đăng nhập được
+
+> 💡 **Mẹo:**
+> - **Có thể cấu hình trước:** Nhập IP/Port ngay cả khi server chưa sẵn sàng
+> - **Test connection:** Chỉ để kiểm tra, không bắt buộc
+> - **Thay đổi sau:** Có thể vào lại "Server Configuration" từ màn hình Login bất kỳ lúc nào
+
+#### 2.4.5 Ví dụ cấu hình
+
+### **Mode 1: IP + Port** 
+
+**Ví dụ 1A: Server Local Network**
+```
+Tab: IP + Port
+Địa chỉ IP Server: 192.168.1.100
+Port: 8000
+```
+→ Kết nối tới: `http://192.168.1.100:8000`
+
+**Ví dụ 1B: Server IP Public**
+```
+Tab: IP + Port
+Địa chỉ IP Server: 171.244.41.218
+Port: 5000
+```
+→ Kết nối tới: `http://171.244.41.218:5000`
+
+---
+
+### **Mode 2: Domain**
+
+**Ví dụ 2A: Domain HTTP (Port 80 - mặc định)**
+```
+Tab: Domain
+Địa chỉ Domain: http://face.company.com
+```
+→ Kết nối tới: `http://face.company.com` (port 80)
+
+**Ví dụ 2B: Domain HTTPS (Port 443 - mặc định)**
+```
+Tab: Domain
+Địa chỉ Domain: https://face.company.com
+```
+→ Kết nối tới: `https://face.company.com` (port 443)
+
+**Ví dụ 2C: Domain với Port tùy chỉnh**
+```
+Tab: Domain
+Địa chỉ Domain: http://app.azvision.ai:5000
+```
+→ Kết nối tới: `http://app.azvision.ai:5000`
+
+**Ví dụ 2D: Domain HTTPS với Port tùy chỉnh**
+```
+Tab: Domain
+Địa chỉ Domain: https://api.example.com:8443
+```
+→ Kết nối tới: `https://api.example.com:8443`
+
+---
+
+> 💡 **Khi nào dùng mode nào?**
+> - **IP + Port**: Dùng khi có IP (local hoặc public) và biết rõ port
+> - **Domain**: Dùng khi có domain/subdomain, đặc biệt với HTTPS
+> 
+> **Mẹo chọn:**
+> - Server local trong công ty → Dùng **IP + Port**
+> - Server cloud có domain → Dùng **Domain**
+> - Không chắc → Hỏi IT Admin
+
 ---
 
 ## 3. Đăng nhập
+
+> 📋 **Điều kiện:** Bạn đã hoàn tất [2.4 Cấu hình Server](#24-cấu-hình-server-lần-đầu-)
 
 ### 3.1 Nhận thông tin đăng nhập
 
@@ -649,7 +814,99 @@ Xin chào
 
 ## 8. Câu hỏi thường gặp
 
-### 8.1 Về đăng nhập và tài khoản
+### 8.1 Về cấu hình Server 🆕
+
+**Q: Tôi có thể lưu cấu hình server khi server chưa chạy không?**
+
+A: **Có**, hoàn toàn được! Màn hình cấu hình server hoạt động offline:
+- ✅ Nhập IP/Port và nhấn "Lưu" không cần server
+- ✅ Cấu hình lưu vào thiết bị local (SharedPreferences)
+- ✅ Server chỉ cần khi đăng nhập và sử dụng các chức năng sau
+
+**Ví dụ:** Bạn có thể cấu hình app trước, server admin setup backend sau.
+
+---
+
+**Q: Test Connection có bắt buộc không?**
+
+A: **Không bắt buộc**. Nút "Test Connection" chỉ để kiểm tra xem server có đang chạy không.
+- Nếu server chưa sẵn sàng → Bỏ qua và nhấn "Lưu" trực tiếp
+- Nếu muốn chắc chắn → Test trước khi lưu
+
+---
+
+**Q: Làm sao biết server đang chạy hay không?**
+
+A: Có 3 cách:
+1. Nhấn "Test Connection" trong app
+2. Mở trình duyệt, vào `http://IP:Port/` (ví dụ: `http://192.168.1.100:8000/`)
+3. Hỏi IT Admin
+
+---
+
+**Q: Tôi có thể thay đổi server sau khi đã cấu hình không?**
+
+A: **Có**. Tại màn hình Login, nhấn nút "**Server Configuration**" ở phía dưới để thay đổi.
+
+---
+
+**Q: Tôi có thể nhập Domain thay vì IP không?**
+
+A: **Có**, app có 2 mode riêng biệt:
+
+**Mode 1: IP + Port**
+- Nhập riêng IP và Port vào 2 field
+- Dùng cho server local hoặc IP public
+- Ví dụ: IP `192.168.1.100` + Port `8000`
+
+**Mode 2: Domain**
+- Nhập full URL trong 1 field duy nhất
+- Tự động parse ra IP và Port
+- Ví dụ: `http://app.azvision.ai:5000`
+
+**Cách chọn mode:**
+- Trong màn hình cấu hình, nhấn tab **"IP + Port"** hoặc **"Domain"**
+
+---
+
+**Q: Tôi nên dùng mode nào?**
+
+A: **Tùy tình huống:**
+
+**Dùng "IP + Port" khi:**
+- ✅ Server trong mạng local (192.168.x.x)
+- ✅ Bạn có IP public và port rõ ràng
+- ✅ IT Admin cung cấp IP + Port riêng lẻ
+
+**Dùng "Domain" khi:**
+- ✅ Server có domain (face.company.com, app.azvision.ai)
+- ✅ Server dùng HTTPS (có SSL certificate)
+- ✅ IT Admin cung cấp full URL
+
+**Ví dụ:**
+- IT Admin cho: "192.168.1.100, port 8000" → Dùng mode **IP + Port**
+- IT Admin cho: "https://face.company.com" → Dùng mode **Domain**
+
+---
+
+**Q: Nếu dùng mode Domain, tôi có cần nhập Port không?**
+
+A: **Phụ thuộc vào URL:**
+
+**Không cần nhập Port riêng** - Chỉ nhập full URL trong 1 field:
+- `http://face.company.com` → App tự hiểu port 80
+- `https://face.company.com` → App tự hiểu port 443
+- `http://api.example.com:5000` → App tự hiểu port 5000
+
+App sẽ tự động parse URL và lấy ra port.
+
+**Khác với mode IP + Port:**
+- Mode IP + Port: Phải nhập IP và Port riêng (2 field)
+- Mode Domain: Nhập full URL (1 field), app tự parse
+
+---
+
+### 8.2 Về đăng nhập và tài khoản
 
 **Q: Tại sao tôi không đăng nhập được?**
 
@@ -667,7 +924,7 @@ A: Không. Tên đăng nhập là duy nhất và không thể thay đổi. Nếu
 
 ---
 
-### 8.2 Về nhận diện khuôn mặt
+### 8.3 Về nhận diện khuôn mặt
 
 **Q: Tại sao hệ thống không nhận diện được tôi?**
 
@@ -692,7 +949,7 @@ A: Có, nhưng độ chính xác giảm. Hệ thống có model nhận diện ch
 
 ---
 
-### 8.3 Về chấm công
+### 8.4 Về chấm công
 
 **Q: Tôi quên check-out, phải làm sao?**
 
@@ -755,7 +1012,7 @@ A: Hệ thống yêu cầu GPS để ghi nhận vị trí. Nếu GPS không ho�
 
 ---
 
-### 8.4 Về vi phạm
+### 8.5 Về vi phạm
 
 **Q: Vi phạm có ảnh hưởng gì đến lương/thưởng?**
 
@@ -774,7 +1031,7 @@ A: Có. Vào **Menu** > **Vi phạm của tôi** để xem:
 
 ---
 
-### 8.5 Về thông báo
+### 8.6 Về thông báo
 
 **Q: Tôi không nhận được thông báo, tại sao?**
 
@@ -808,7 +1065,78 @@ Nếu muốn tắt, vào **Cài đặt** > **Thông báo** và tắt.
 
 ## 9. Xử lý sự cố
 
-### 9.1 Sự cố đăng nhập
+### 9.1 Sự cố cấu hình Server 🆕
+
+**❌ Lỗi: "Không thể kết nối" khi test connection**
+
+**Nguyên nhân:**
+- Địa chỉ IP hoặc Port không đúng
+- Server không chạy
+- Firewall chặn kết nối
+- Không cùng mạng với server (nếu dùng IP local)
+
+**Giải pháp:**
+1. **Nếu chưa có server:** Bỏ qua "Test Connection" và nhấn "Lưu và Tiếp tục" trực tiếp
+2. **Nếu có server:** Kiểm tra lại IP và Port với IT Admin
+3. Đảm bảo server backend đang chạy
+4. Nếu dùng IP local (192.168.x.x), kiểm tra cùng WiFi với server
+5. Thử ping server từ thiết bị khác để xác nhận
+6. Kiểm tra firewall server có mở port chưa
+
+> 💡 **Lưu ý:** Test connection KHÔNG bắt buộc. Bạn có thể lưu cấu hình ngay cả khi server chưa chạy, và thử đăng nhập sau khi server sẵn sàng.
+
+---
+
+**❌ Lỗi: "Server phản hồi không hợp lệ"**
+
+**Nguyên nhân:**
+- IP/Port đúng nhưng không phải Face Attendance server
+- Server chạy nhưng chưa khởi tạo đúng
+
+**Giải pháp:**
+1. Xác nhận với IT Admin đây có phải server Face Attendance không
+2. Kiểm tra server backend đang chạy đúng ứng dụng
+
+---
+
+**❌ Không tìm thấy menu "Server Configuration"**
+
+**Nguyên nhân:**
+- Đã đăng nhập rồi
+
+**Giải pháp:**
+1. Vào màn hình **Đăng nhập**
+2. Nhìn phía dưới nút "Change Password"
+3. Nhấn nút "**Server Configuration**" (màu trắng nhạt)
+
+---
+
+**❌ Lỗi: "Không thể kết nối" khi dùng Domain**
+
+**Nguyên nhân:**
+- Port không đúng với loại kết nối (HTTP/HTTPS)
+- Domain chưa trỏ đúng IP server
+- DNS chưa resolve
+
+**Giải pháp:**
+1. **Kiểm tra Port:**
+   - Server dùng HTTP → Port `80`
+   - Server dùng HTTPS → Port `443`
+   - Server custom → Hỏi IT Admin
+2. **Test domain từ trình duyệt:**
+   - Mở browser, thử vào `http://domain:port/`
+   - Nếu browser cũng không kết nối được → DNS/server có vấn đề
+3. **Thử dùng IP thay vì Domain** để xác định vấn đề
+4. Liên hệ IT Admin kiểm tra DNS và firewall
+
+**Ví dụ lỗi thường gặp:**
+- ❌ Nhập: `https://face.company.com` + Port `80` → SAI (HTTPS nên dùng port 443)
+- ✅ Nhập: `https://face.company.com` + Port `443` → ĐÚNG
+- ✅ Nhập: `face.company.com` + Port `5000` → ĐÚNG (custom port)
+
+---
+
+### 9.2 Sự cố đăng nhập
 
 **❌ Lỗi: "Sai tên đăng nhập hoặc mật khẩu"**
 
@@ -837,7 +1165,7 @@ Nếu muốn tắt, vào **Cài đặt** > **Thông báo** và tắt.
 
 ---
 
-### 9.2 Sự cố camera
+### 9.3 Sự cố camera
 
 **❌ Lỗi: "Không thể mở camera"**
 
@@ -865,7 +1193,7 @@ Nếu muốn tắt, vào **Cài đặt** > **Thông báo** và tắt.
 
 ---
 
-### 9.3 Sự cố nhận diện
+### 9.4 Sự cố nhận diện
 
 **❌ Lỗi: "Không phát hiện khuôn mặt"**
 
@@ -907,7 +1235,7 @@ Nếu muốn tắt, vào **Cài đặt** > **Thông báo** và tắt.
 
 ---
 
-### 9.4 Sự cố GPS
+### 9.5 Sự cố GPS
 
 **❌ Lỗi: "Không lấy được vị trí"**
 
@@ -924,7 +1252,7 @@ Nếu muốn tắt, vào **Cài đặt** > **Thông báo** và tắt.
 
 ---
 
-### 9.5 Sự cố thông báo
+### 9.6 Sự cố thông báo
 
 **❌ Lỗi: "Không nhận được thông báo"**
 
@@ -940,7 +1268,7 @@ Nếu muốn tắt, vào **Cài đặt** > **Thông báo** và tắt.
 
 ---
 
-### 9.6 Sự cố hiệu suất
+### 9.7 Sự cố hiệu suất
 
 **❌ Ứng dụng chạy chậm**
 

@@ -12,6 +12,7 @@
 - ✅ Thông báo realtime khi có vi phạm
 - ✅ Dashboard theo dõi vi phạm cho User & Admin
 - ✅ Auto-checkout configuration
+- ✅ **Cấu hình Server động** - Người dùng có thể nhập IP/Port server riêng trước khi login
 
 ---
 
@@ -111,6 +112,7 @@ Face Attendance là một hệ thống quản lý chấm công dựa trên vai t
 - **path:** 1.8.3 - Căn nắn thao tác đường dẫn
 - **pdf:** 3.10.4 - Tạo tài liệu PDF
 - **printing:** 5.12.0 - Chức năng in và xuất PDF
+- **shared_preferences:** 2.2.2 - Lưu trữ key-value cục bộ (cấu hình server)
 
 ### Trải nghiệm người dùng
 - **intl:** 0.20.2 - Quốc tế hóa và định dạng ngày tháng
@@ -226,6 +228,16 @@ FaceAttendanceApp_10_14_Tablet/
 - Kiểm soát truy cập dựa trên vai trò (Station, User, Admin)
 - Quản lý mật khẩu và xác nhận tài khoản
 - Xác minh tài khoản dựa trên email
+
+### 🔧 Cấu hình Server động - 🆕 Phase 3
+- ✅ Màn hình cấu hình server xuất hiện khi mở app lần đầu
+- ✅ Người dùng nhập địa chỉ IP và Port của server riêng
+- ✅ Test connection trước khi lưu cấu hình
+- ✅ Validation IP và Port với feedback trực quan
+- ✅ Lưu cấu hình local bằng SharedPreferences
+- ✅ Cho phép thay đổi server bất kỳ lúc nào từ màn hình Login
+- ✅ Một app phục vụ nhiều khách hàng với server khác nhau
+- ✅ Không cần hardcode server URL cho từng deployment
 
 ### Nhận diện khuôn mặt
 - Phát hiện khuôn mặt thời gian thực sử dụng Google ML Kit
@@ -473,10 +485,20 @@ flutter pub get
 4. Đặt trong thư mục `ios/Runner/` cho iOS
 
 ### Bước 4: Cấu hình URL Backend
-Chỉnh sửa `lib/globals.dart` và đặt IP máy chủ backend của bạn:
+
+**Phương án 1: Cấu hình trong app (Khuyến nghị)**
+- Khi chạy app lần đầu, màn hình "Cấu hình Server" sẽ hiện ra
+- Người dùng nhập địa chỉ IP và Port của server
+- App sẽ lưu cấu hình này và tự động kết nối tới server đã cấu hình
+- **Ưu điểm:** Một app cho nhiều khách hàng, không cần build lại cho từng server
+
+**Phương án 2: Hardcode trong code (Cho development)**
+- Chỉnh sửa `lib/config/app_config.dart` và đặt IP máy chủ backend mặc định:
 ```dart
-String gIPAddress = "http://your-server-ip:port";
+static const String PRODUCTION_SERVER = "http://your-server-ip:port";
+static const String DEV_SERVER = "http://your-dev-server-ip:port";
 ```
+- **Lưu ý:** Nếu người dùng đã cấu hình server trong app, cấu hình đó sẽ được ưu tiên
 
 ### Bước 5: Chạy ứng dụng
 

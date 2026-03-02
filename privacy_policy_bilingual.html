@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Privacy Policy - Face Attendance</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            line-height: 1.6;
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 20px;
+            color: #333;
+        }
+        h1 { color: #2c3e50; border-bottom: 2px solid #3498db; padding-bottom: 10px; }
+        h2 { color: #34495e; margin-top: 30px; }
+        h3 { color: #5a6c7d; margin-top: 20px; }
+        .update-date { color: #7f8c8d; font-style: italic; }
+        ul { padding-left: 20px; }
+        .contact { background: #ecf0f1; padding: 15px; border-radius: 5px; margin-top: 20px; }
+        
+        /* Language Toggle */
+        .language-toggle {
+            text-align: right;
+            margin-bottom: 20px;
+        }
+        .language-toggle button {
+            background: #3498db;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            margin-left: 10px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .language-toggle button:hover {
+            background: #2980b9;
+        }
+        .language-toggle button.active {
+            background: #27ae60;
+        }
+        
+        /* Language Content */
+        .lang-vi { display: none; }
+        .lang-en { display: block; }
+        
+        body.vietnamese .lang-vi { display: block; }
+        body.vietnamese .lang-en { display: none; }
+    </style>
+</head>
+<body>
+    <div class="language-toggle">
+        <button onclick="setLanguage('en')" id="btn-en" class="active">English</button>
+        <button onclick="setLanguage('vi')" id="btn-vi">Tiếng Việt</button>
+    </div>
+
+    <!-- ENGLISH VERSION -->
+    <div class="lang-en">
+        <h1>Privacy Policy</h1>
+        <p class="update-date">Last Updated: February 4, 2026</p>
+
+        <h2>1. Introduction</h2>
+        <p>
+            <strong>Face Attendance</strong> ("we", "the app") is committed to protecting user privacy. 
+            This privacy policy explains how we collect, use, and protect your personal information 
+            when using the face-based attendance application.
+        </p>
+
+        <h2>2. Information We Collect</h2>
+        <p>When you use Face Attendance, we may collect the following types of information:</p>
+        
+        <h3>2.1. Biometric Data</h3>
+        <ul>
+            <li><strong>Face Images:</strong> We collect your face images to perform recognition and attendance tracking.</li>
+            <li><strong>Facial Features:</strong> The app extracts facial features (face embeddings) for identity comparison and verification.</li>
+            <li><strong>Storage:</strong> Face data is securely stored on your organization's server and is not shared with third parties.</li>
+        </ul>
+
+        <h3>2.2. Account Information</h3>
+        <ul>
+            <li>Username</li>
+            <li>Password (encrypted)</li>
+            <li>Employee information (name, employee ID, department)</li>
+        </ul>
+
+        <h3>2.3. Location Data</h3>
+        <ul>
+            <li><strong>GPS:</strong> We collect GPS location when you check in/out to verify you are at the workplace.</li>
+            <li><strong>Purpose:</strong> Location data is only used to validate attendance and is not shared with third parties.</li>
+        </ul>
+
+        <h3>2.4. Device Information</h3>
+        <ul>
+            <li>Device type and OS version</li>
+            <li>FCM Token (Firebase Cloud Messaging) for push notifications</li>
+            <li>Crash logs to improve the application</li>
+        </ul>
+
+        <h3>2.5. Attendance Data</h3>
+        <ul>
+            <li>Check-in/check-out times</li>
+            <li>Attendance location</li>
+            <li>Attendance photos</li>
+        </ul>
+
+        <h2>3. How We Use Information</h2>
+        <p>We use collected information for the following purposes:</p>
+        <ul>
+            <li><strong>Face Recognition:</strong> Authenticate user identity during attendance.</li>
+            <li><strong>Attendance Management:</strong> Record working hours, calculate attendance, track violations.</li>
+            <li><strong>Notifications:</strong> Send notifications about work schedules, attendance reminders, violation alerts.</li>
+            <li><strong>Reports:</strong> Generate attendance reports and statistics for management.</li>
+            <li><strong>Service Improvement:</strong> Analyze errors and improve user experience.</li>
+        </ul>
+
+        <h2>4. Information Sharing</h2>
+        <p><strong>We DO NOT sell or share your personal information with third parties</strong>, except in the following cases:</p>
+        <ul>
+            <li><strong>With Your Organization:</strong> Your data is only shared with the company/organization where you work.</li>
+            <li><strong>Legal Requirements:</strong> When required by authorized government agencies.</li>
+            <li><strong>Service Providers:</strong> Firebase (Google) for push notifications. Firebase complies with GDPR and international privacy regulations.</li>
+        </ul>
+
+        <h2>5. Data Security</h2>
+        <p>We implement the following security measures to protect your data:</p>
+        <ul>
+            <li><strong>Encryption:</strong> All data transmission is encrypted using HTTPS/TLS.</li>
+            <li><strong>Passwords:</strong> Passwords are hashed (bcrypt) before storage.</li>
+            <li><strong>Face Data:</strong> Face embeddings are securely stored on the server and cannot be reversed to original images.</li>
+            <li><strong>Access Control:</strong> Only authorized personnel can access data.</li>
+            <li><strong>Backup:</strong> Data is regularly backed up to prevent loss.</li>
+        </ul>
+
+        <h2>6. User Rights</h2>
+        <p>You have the following rights regarding your personal data:</p>
+        <ul>
+            <li><strong>Right to Access:</strong> Request to view personal data we store about you.</li>
+            <li><strong>Right to Rectification:</strong> Request correction of inaccurate information.</li>
+            <li><strong>Right to Deletion:</strong> Request deletion of personal data (unless legally required to retain).</li>
+            <li><strong>Right to Object:</strong> Object to data processing in certain cases.</li>
+            <li><strong>Right to Withdraw Consent:</strong> Withdraw consent for biometric data collection (may affect app usage).</li>
+        </ul>
+        <p>To exercise these rights, please contact your organization's system administrator.</p>
+
+        <h2>7. Children's Data</h2>
+        <p>
+            Face Attendance is not intended for persons under 18 years of age. We do not knowingly collect personal information from children. 
+            If you are a parent and discover that your child has provided information to us, please contact us to delete the data.
+        </p>
+
+        <h2>8. Firebase and Third-Party Services</h2>
+        <p>The application uses Firebase (Google) services:</p>
+        <ul>
+            <li><strong>Firebase Cloud Messaging (FCM):</strong> Send push notifications to your device.</li>
+            <li><strong>Google Privacy Policy:</strong> <a href="https://policies.google.com/privacy" target="_blank">https://policies.google.com/privacy</a></li>
+        </ul>
+        <p>We do not share biometric data (face data) with Firebase or any third-party services.</p>
+
+        <h2>9. Data Retention</h2>
+        <ul>
+            <li><strong>Retention Period:</strong> Data is retained while you are employed at the organization and up to 5 years after termination (as required by labor record retention laws).</li>
+            <li><strong>Data Deletion:</strong> Upon termination, face data can be deleted upon request (after completing record retention obligations).</li>
+        </ul>
+
+        <h2>10. Policy Changes</h2>
+        <p>
+            We may update this Privacy Policy from time to time. Any changes will be notified through the app or email. 
+            The latest version is always available in the application.
+        </p>
+        <p><strong>Last Updated:</strong> February 4, 2026</p>
+
+        <h2>11. Legal Compliance</h2>
+        <p>This policy complies with:</p>
+        <ul>
+            <li>Vietnam Network Information Security Law (Law No. 86/2015/QH13)</li>
+            <li>Decree 13/2023/ND-CP on Personal Data Protection</li>
+            <li>Regulations on biometric data protection</li>
+            <li>Google Play Store privacy requirements</li>
+        </ul>
+
+        <div class="contact">
+            <h2>12. Contact</h2>
+            <p>If you have questions about this Privacy Policy, please contact:</p>
+            <ul>
+                <li><strong>Email:</strong> Azvision.jsc@gmail.com</li>
+                <li><strong>Phone:</strong> +84 358 106 344</li>
+                <li><strong>Address:</strong> 30 Nguyen Thi Sau Street, Hoa Xuan Ward, Da Nang City, Vietnam</li>
+            </ul>
+        </div>
+
+        <hr style="margin-top: 40px; border: none; border-top: 1px solid #bdc3c7;">
+        <p style="text-align: center; color: #7f8c8d; font-size: 14px;">
+            © 2026 Face Attendance. All rights reserved.
+        </p>
+    </div>
+
+    <!-- VIETNAMESE VERSION -->
+    <div class="lang-vi">
+        <h1>Chính sách Bảo mật</h1>
+        <p class="update-date">Cập nhật lần cuối: 04/02/2026</p>
+
+        <h2>1. Giới thiệu</h2>
+        <p>
+            <strong>Face Attendance</strong> ("chúng tôi", "ứng dụng") cam kết bảo vệ quyền riêng tư của người dùng. 
+            Chính sách bảo mật này giải thích cách chúng tôi thu thập, sử dụng và bảo vệ thông tin cá nhân của bạn 
+            khi sử dụng ứng dụng điểm danh bằng khuôn mặt.
+        </p>
+
+        <h2>2. Thông tin chúng tôi thu thập</h2>
+        <p>Khi bạn sử dụng Face Attendance, chúng tôi có thể thu thập các loại thông tin sau:</p>
+        
+        <h3>2.1. Dữ liệu sinh trắc học (Biometric Data)</h3>
+        <ul>
+            <li><strong>Ảnh khuôn mặt:</strong> Chúng tôi thu thập ảnh khuôn mặt của bạn để thực hiện nhận diện và điểm danh.</li>
+            <li><strong>Đặc điểm khuôn mặt:</strong> Ứng dụng trích xuất các đặc điểm khuôn mặt (face embeddings) để so sánh và xác thực danh tính.</li>
+            <li><strong>Lưu trữ:</strong> Dữ liệu khuôn mặt được lưu trữ an toàn trên server của tổ chức bạn, không được chia sẻ với bên thứ ba.</li>
+        </ul>
+
+        <h3>2.2. Thông tin tài khoản</h3>
+        <ul>
+            <li>Tên đăng nhập (username)</li>
+            <li>Mật khẩu (được mã hóa)</li>
+            <li>Thông tin nhân viên (tên, ID nhân viên, phòng ban)</li>
+        </ul>
+
+        <h3>2.3. Dữ liệu vị trí (Location)</h3>
+        <ul>
+            <li><strong>GPS:</strong> Chúng tôi thu thập vị trí GPS khi bạn thực hiện điểm danh để xác minh bạn có mặt tại địa điểm làm việc.</li>
+            <li><strong>Mục đích:</strong> Dữ liệu vị trí chỉ được sử dụng để kiểm tra điểm danh hợp lệ và không được chia sẻ với bên thứ ba.</li>
+        </ul>
+
+        <h3>2.4. Thông tin thiết bị</h3>
+        <ul>
+            <li>Loại thiết bị và phiên bản hệ điều hành</li>
+            <li>FCM Token (Firebase Cloud Messaging) để gửi thông báo</li>
+            <li>Nhật ký lỗi (crash logs) để cải thiện ứng dụng</li>
+        </ul>
+
+        <h3>2.5. Dữ liệu điểm danh</h3>
+        <ul>
+            <li>Thời gian điểm danh (check-in/check-out)</li>
+            <li>Vị trí điểm danh</li>
+            <li>Ảnh điểm danh</li>
+        </ul>
+
+        <h2>3. Cách chúng tôi sử dụng thông tin</h2>
+        <p>Chúng tôi sử dụng thông tin thu thập được cho các mục đích sau:</p>
+        <ul>
+            <li><strong>Nhận diện khuôn mặt:</strong> Xác thực danh tính người dùng khi điểm danh.</li>
+            <li><strong>Quản lý chấm công:</strong> Ghi nhận thời gian làm việc, tính công, theo dõi vi phạm.</li>
+            <li><strong>Thông báo:</strong> Gửi thông báo về lịch làm việc, nhắc nhở điểm danh, cảnh báo vi phạm.</li>
+            <li><strong>Báo cáo:</strong> Tạo báo cáo chấm công, thống kê cho quản lý.</li>
+            <li><strong>Cải thiện dịch vụ:</strong> Phân tích lỗi và cải thiện trải nghiệm người dùng.</li>
+        </ul>
+
+        <h2>4. Chia sẻ thông tin</h2>
+        <p><strong>Chúng tôi KHÔNG bán hoặc chia sẻ thông tin cá nhân của bạn với bên thứ ba</strong>, ngoại trừ các trường hợp sau:</p>
+        <ul>
+            <li><strong>Với tổ chức sử dụng:</strong> Dữ liệu của bạn chỉ được chia sẻ với công ty/tổ chức nơi bạn làm việc.</li>
+            <li><strong>Theo yêu cầu pháp luật:</strong> Khi có yêu cầu từ cơ quan nhà nước có thẩm quyền.</li>
+            <li><strong>Nhà cung cấp dịch vụ:</strong> Firebase (Google) để gửi thông báo push. Firebase tuân thủ GDPR và các quy định bảo mật quốc tế.</li>
+        </ul>
+
+        <h2>5. Bảo mật dữ liệu</h2>
+        <p>Chúng tôi áp dụng các biện pháp bảo mật sau để bảo vệ dữ liệu của bạn:</p>
+        <ul>
+            <li><strong>Mã hóa:</strong> Tất cả dữ liệu truyền tải được mã hóa bằng HTTPS/TLS.</li>
+            <li><strong>Mật khẩu:</strong> Mật khẩu được hash (bcrypt) trước khi lưu trữ.</li>
+            <li><strong>Dữ liệu khuôn mặt:</strong> Face embeddings được lưu trữ an toàn trên server, không thể phục hồi lại ảnh gốc.</li>
+            <li><strong>Truy cập hạn chế:</strong> Chỉ nhân viên được ủy quyền mới có thể truy cập dữ liệu.</li>
+            <li><strong>Backup:</strong> Dữ liệu được sao lưu định kỳ để tránh mất mát.</li>
+        </ul>
+
+        <h2>6. Quyền của người dùng</h2>
+        <p>Bạn có các quyền sau đối với dữ liệu cá nhân của mình:</p>
+        <ul>
+            <li><strong>Quyền truy cập:</strong> Yêu cầu xem dữ liệu cá nhân chúng tôi lưu trữ về bạn.</li>
+            <li><strong>Quyền sửa đổi:</strong> Yêu cầu sửa đổi thông tin không chính xác.</li>
+            <li><strong>Quyền xóa:</strong> Yêu cầu xóa dữ liệu cá nhân (trừ khi luật pháp yêu cầu lưu trữ).</li>
+            <li><strong>Quyền phản đối:</strong> Phản đối việc xử lý dữ liệu trong một số trường hợp.</li>
+            <li><strong>Quyền rút lại đồng ý:</strong> Rút lại sự đồng ý thu thập dữ liệu sinh trắc học (có thể ảnh hưởng đến việc sử dụng ứng dụng).</li>
+        </ul>
+        <p>Để thực hiện các quyền trên, vui lòng liên hệ với quản trị viên hệ thống của tổ chức bạn.</p>
+
+        <h2>7. Dữ liệu trẻ em</h2>
+        <p>
+            Ứng dụng Face Attendance không dành cho người dưới 18 tuổi. Chúng tôi không cố ý thu thập thông tin cá nhân từ trẻ em. 
+            Nếu bạn là phụ huynh và phát hiện con bạn đã cung cấp thông tin cho chúng tôi, vui lòng liên hệ để chúng tôi xóa dữ liệu.
+        </p>
+
+        <h2>8. Firebase và dịch vụ bên thứ ba</h2>
+        <p>Ứng dụng sử dụng các dịch vụ Firebase (Google):</p>
+        <ul>
+            <li><strong>Firebase Cloud Messaging (FCM):</strong> Gửi thông báo push đến thiết bị của bạn.</li>
+            <li><strong>Chính sách bảo mật của Google:</strong> <a href="https://policies.google.com/privacy" target="_blank">https://policies.google.com/privacy</a></li>
+        </ul>
+        <p>Chúng tôi không chia sẻ dữ liệu sinh trắc học (khuôn mặt) với Firebase hoặc bất kỳ dịch vụ bên thứ ba nào.</p>
+
+        <h2>9. Lưu trữ dữ liệu</h2>
+        <ul>
+            <li><strong>Thời gian lưu trữ:</strong> Dữ liệu được lưu trữ trong thời gian bạn làm việc tại tổ chức và tối đa 5 năm sau khi nghỉ việc (theo quy định pháp luật về lưu trữ hồ sơ lao động).</li>
+            <li><strong>Xóa dữ liệu:</strong> Khi bạn nghỉ việc, dữ liệu khuôn mặt có thể được xóa theo yêu cầu (sau khi hoàn tất nghĩa vụ lưu trữ hồ sơ).</li>
+        </ul>
+
+        <h2>10. Thay đổi chính sách</h2>
+        <p>
+            Chúng tôi có thể cập nhật Chính sách Bảo mật này theo thời gian. Mọi thay đổi sẽ được thông báo qua ứng dụng 
+            hoặc email. Phiên bản mới nhất luôn có sẵn trong ứng dụng.
+        </p>
+        <p><strong>Ngày cập nhật gần nhất:</strong> 04/02/2026</p>
+
+        <h2>11. Tuân thủ pháp luật</h2>
+        <p>Chính sách này tuân thủ:</p>
+        <ul>
+            <li>Luật An toàn thông tin mạng Việt Nam (Luật số 86/2015/QH13)</li>
+            <li>Nghị định 13/2023/NĐ-CP về Bảo vệ dữ liệu cá nhân</li>
+            <li>Quy định về bảo vệ dữ liệu sinh trắc học</li>
+            <li>Yêu cầu bảo mật của Google Play Store</li>
+        </ul>
+
+        <div class="contact">
+            <h2>12. Liên hệ</h2>
+            <p>Nếu bạn có câu hỏi về Chính sách Bảo mật này, vui lòng liên hệ:</p>
+            <ul>
+                <li><strong>Email:</strong> Azvision.jsc@gmail.com</li>
+                <li><strong>Điện thoại:</strong> +84 358 106 344</li>
+                <li><strong>Địa chỉ:</strong> 30 Nguyễn Thị Sáu, Phường Hòa Xuân, Thành phố Đà Nẵng, Việt Nam</li>
+            </ul>
+        </div>
+
+        <hr style="margin-top: 40px; border: none; border-top: 1px solid #bdc3c7;">
+        <p style="text-align: center; color: #7f8c8d; font-size: 14px;">
+            © 2026 Face Attendance. All rights reserved.
+        </p>
+    </div>
+
+    <script>
+        function setLanguage(lang) {
+            const body = document.body;
+            const btnEn = document.getElementById('btn-en');
+            const btnVi = document.getElementById('btn-vi');
+            
+            if (lang === 'vi') {
+                body.classList.add('vietnamese');
+                btnVi.classList.add('active');
+                btnEn.classList.remove('active');
+                localStorage.setItem('language', 'vi');
+            } else {
+                body.classList.remove('vietnamese');
+                btnEn.classList.add('active');
+                btnVi.classList.remove('active');
+                localStorage.setItem('language', 'en');
+            }
+        }
+        
+        // Load saved language preference
+        window.onload = function() {
+            const savedLang = localStorage.getItem('language') || 'en';
+            setLanguage(savedLang);
+        };
+    </script>
+</body>
+</html>
