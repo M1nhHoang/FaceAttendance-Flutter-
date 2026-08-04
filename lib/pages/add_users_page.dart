@@ -1,14 +1,24 @@
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
-import '../globals.dart' as globals;
-import 'confirm_account_page.dart';
-import 'employee_list_page.dart';
 
+import '../api/api.dart';
+
+/// Enrol one person's face. HR or admin.
+///
+/// Takes the [Employee] rather than a name, because enrolment is keyed on the
+/// database id -- v1 posted a display name and the server matched it against a
+/// pickle keyed by that name, which is how two people called Lân ended up sharing
+/// one identity.
+///
+/// The frame must contain exactly one face. Zero and two are both refused: with
+/// two, guessing which to store is how the wrong person becomes recognised as this
+/// one. Re-enrolling REPLACES the stored vector; in v1 it appended another and the
+/// index averaged them, so every accidental repeat quietly degraded recognition.
 class AddUserPage extends StatefulWidget {
-  final String name; // 👈 tham số nhận từ CreateAccountPage
-  const AddUserPage(this.name, {super.key});
+  final Employee employee;
+
+  const AddUserPage(this.employee, {super.key});
 
   @override
   State<AddUserPage> createState() => _AddUserPageState();
@@ -16,17 +26,12 @@ class AddUserPage extends StatefulWidget {
 
 class _AddUserPageState extends State<AddUserPage> {
   CameraController? _controller;
-  String? _enteredName;
   String _status = '';
-  late final String _urlAddUser;
-  final TextEditingController _nameController = TextEditingController();
+  bool _isSending = false;
 
   @override
   void initState() {
     super.initState();
-    _urlAddUser = "${globals.API_BASE_URL}/add_user";
-    _enteredName = widget.name;
-    _nameController.text = widget.name;
     _initCamera();
   }
 
@@ -35,103 +40,77 @@ class _AddUserPageState extends State<AddUserPage> {
       final cameras = await availableCameras();
       final frontCamera = cameras.firstWhere(
         (c) => c.lensDirection == CameraLensDirection.front,
+        orElse: () => cameras.first,
       );
       _controller = CameraController(frontCamera, ResolutionPreset.medium);
-
       await _controller!.initialize();
       if (mounted) setState(() {});
     } catch (e) {
-      setState(() => _status = "❌ Lỗi khởi tạo camera: $e");
+      if (mounted) setState(() => _status = '❌ Lỗi khởi tạo camera: $e');
     }
   }
 
   @override
   void dispose() {
     _controller?.dispose();
-    _nameController.dispose();
     super.dispose();
   }
 
+  Future<void> _enrol(String filePath) async {
+    setState(() {
+      _isSending = true;
+      _status = '⏳ Đang đăng ký ...';
+    });
+
+    try {
+      final result = await Api.employees.enrolFace(
+        widget.employee.id,
+        filePath: filePath,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _isSending = false;
+        // A missing masked variant is not a failure: the server synthesises one
+        // from the same frame and enrols the plain face alone when it cannot.
+        _status = result.maskedEnrolled
+            ? '✅ Đã đăng ký (thường + khẩu trang)'
+            : '✅ Đã đăng ký khuôn mặt thường';
+      });
+
+      await Future.delayed(const Duration(milliseconds: 900));
+      if (mounted) Navigator.pop(context, true);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isSending = false;
+        // 422 is the useful one: no face, or more than one in the frame.
+        _status = error.isUnprocessable
+            ? '❌ ${error.message}. Chỉ để một người trong khung hình.'
+            : '❌ ${error.message}';
+      });
+    }
+  }
+
   Future<void> _captureAndSend() async {
-    if (_enteredName == null || _enteredName!.isEmpty) {
-      setState(() => _status = '❌ Vui lòng nhập tên');
-      return;
-    }
     if (!(_controller?.value.isInitialized ?? false)) {
-      setState(() => _status = "❌ Camera chưa sẵn sàng");
+      setState(() => _status = '❌ Camera chưa sẵn sàng');
       return;
     }
+    if (_isSending) return;
 
     try {
       final picture = await _controller!.takePicture();
-
-      final request = http.MultipartRequest('POST', Uri.parse(_urlAddUser));
-      request.fields['name'] = _enteredName!;
-      request.files.add(
-        await http.MultipartFile.fromPath('image', picture.path),
-      );
-      setState(() => _status = "⏳ Sending request ...");
-
-      final response = await request.send();
-      var responseBody = await response.stream.bytesToString();
-
-      if (response.statusCode == 200) {
-        if (mounted) {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => ConfirmAccountPage(_enteredName ?? ''),
-            ),
-          );
-        }
-      } else {
-        setState(
-          () => _status =
-              "❌ Không thành công: ${response.statusCode}\n$responseBody",
-        );
-      }
+      await _enrol(picture.path);
     } catch (e) {
-      setState(() => _status = "❌ Lỗi: $e");
+      if (mounted) setState(() => _status = '❌ Lỗi: $e');
     }
   }
 
   Future<void> _pickFromGallery() async {
-    if (_enteredName == null || _enteredName!.isEmpty) {
-      setState(() => _status = '❌ Vui lòng nhập tên');
-      return;
-    }
-
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: ImageSource.gallery);
-    if (picked != null) {
-      try {
-        final request = http.MultipartRequest('POST', Uri.parse(_urlAddUser));
-        request.fields['name'] = _enteredName!;
-        request.files.add(
-          await http.MultipartFile.fromPath('image', picked.path),
-        );
-
-        final response = await request.send();
-        var responseBody = await response.stream.bytesToString();
-        if (response.statusCode == 200) {
-          setState(() => _status = "✅ Đã thêm từ gallery");
-          if (mounted) Navigator.pop(context, true);
-        } else {
-          setState(
-            () => _status = "❌ Thất bại: ${response.statusCode}\n$responseBody",
-          );
-        }
-      } catch (e) {
-        setState(() => _status = "❌ Lỗi: $e");
-      }
-    }
-  }
-
-  void _cancel() {
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (context) => const EmployeeListPage()),
-    );
+    if (_isSending) return;
+    final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
+    if (picked != null) await _enrol(picked.path);
   }
 
   @override
@@ -145,113 +124,82 @@ class _AddUserPageState extends State<AddUserPage> {
                 builder: (context, constraints) {
                   return SingleChildScrollView(
                     child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minHeight: constraints.maxHeight,
-                      ),
+                      constraints: BoxConstraints(minHeight: constraints.maxHeight),
                       child: IntrinsicHeight(
                         child: Column(
                           children: [
-                            Flexible(
-                              flex: 7,
-                              child: CameraPreview(_controller!),
-                            ),
+                            Flexible(flex: 7, child: CameraPreview(_controller!)),
                             Flexible(
                               flex: 4,
                               child: Padding(
                                 padding: const EdgeInsets.all(16),
                                 child: Column(
                                   children: [
-                                    TextField(
-                                      controller: _nameController,
+                                    // The target is fixed, so it is shown rather
+                                    // than typed: an editable name here was how v1
+                                    // enrolled a face against the wrong person.
+                                    Text(
+                                      widget.employee.displayName,
                                       style: const TextStyle(
                                         color: Colors.white,
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.bold,
                                       ),
-                                      decoration: const InputDecoration(
-                                        labelText: 'User name',
-                                        labelStyle: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 15,
-                                        ),
-                                        enabledBorder: UnderlineInputBorder(
-                                          borderSide: BorderSide(
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                        focusedBorder: UnderlineInputBorder(
-                                          borderSide: BorderSide(
-                                            color: Colors.blueAccent,
-                                            width: 2,
-                                          ),
-                                        ),
-                                        isDense: true,
-                                        contentPadding: EdgeInsets.symmetric(
-                                          vertical: 4,
-                                        ),
-                                      ),
-                                      onChanged: (value) =>
-                                          _enteredName = value,
                                     ),
-                                    const SizedBox(height: 40),
+                                    Text(
+                                      'Mã: ${widget.employee.employeeCode}',
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 30),
                                     Row(
                                       mainAxisAlignment:
                                           MainAxisAlignment.spaceEvenly,
                                       children: [
-                                        // Cancel button
                                         GestureDetector(
-                                          onTap: _cancel,
+                                          onTap: () => Navigator.pop(context),
                                           child: const CircleAvatar(
                                             radius: 28,
                                             backgroundColor: Colors.black54,
                                             child: Text(
-                                              "Cancel",
-                                              style: TextStyle(
-                                                color: Colors.white,
-                                              ),
+                                              'Huỷ',
+                                              style: TextStyle(color: Colors.white),
                                             ),
                                           ),
                                         ),
-                                        // Capture button
                                         GestureDetector(
                                           onTap: _captureAndSend,
                                           child: Container(
                                             width: 60,
                                             height: 60,
+                                            padding: const EdgeInsets.all(4),
+                                            decoration: const BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: Colors.white,
+                                            ),
                                             child: Container(
-                                              padding: const EdgeInsets.all(4),
-                                              decoration: const BoxDecoration(
+                                              decoration: BoxDecoration(
                                                 shape: BoxShape.circle,
-                                                color: Colors.white,
-                                                boxShadow: [
-                                                  BoxShadow(
-                                                    color: Colors.black26,
-                                                    blurRadius: 6,
-                                                    offset: Offset(0, 3),
-                                                  ),
-                                                ],
-                                              ),
-                                              child: Container(
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  border: Border.all(
-                                                    color: Colors.blueAccent,
-                                                    width: 3,
-                                                  ),
-                                                  color: Colors.white,
+                                                border: Border.all(
+                                                  color: Colors.blueAccent,
+                                                  width: 3,
                                                 ),
+                                                color: Colors.white,
                                               ),
                                             ),
                                           ),
                                         ),
-                                        // Gallery button
                                         GestureDetector(
                                           onTap: _pickFromGallery,
                                           child: const CircleAvatar(
                                             radius: 28,
                                             backgroundColor: Colors.black54,
                                             child: Icon(
-                                              Icons.refresh,
+                                              Icons.photo_library,
                                               color: Colors.white,
-                                              size: 26,
+                                              size: 24,
                                             ),
                                           ),
                                         ),
@@ -260,6 +208,7 @@ class _AddUserPageState extends State<AddUserPage> {
                                     const SizedBox(height: 12),
                                     Text(
                                       _status,
+                                      textAlign: TextAlign.center,
                                       style: const TextStyle(
                                         color: Colors.white,
                                         fontSize: 13,

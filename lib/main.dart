@@ -2,14 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'api/api.dart';
 import 'login_page/login_page.dart';
+import 'pages/home_page.dart';
 import 'pages/server_config_page.dart';
 import 'services/server_config_service.dart';
 import 'config/app_config.dart';
-import 'globals.dart' as globals;
 import 'utils/app_logger.dart';
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
     FlutterLocalNotificationsPlugin();
+
+/// Needed so the API layer can return to the login screen from outside a widget:
+/// the session can end mid-request, when a token expires or an account is
+/// deactivated, and there is no BuildContext at that point.
+final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
 const String kNotificationChannelId = 'face_channel_04'; // MỚI
 const String kNotificationChannelName = 'Face Notifications';
@@ -50,6 +56,14 @@ Future<void> main() async {
   // Load server configuration
   await AppConfig.reloadServerConfig();
 
+  // Restore the stored session and any kiosk credentials, and route back to the
+  // login screen if a request is ever answered with 401. One place handles that,
+  // so no screen has to inspect a status code to notice it has been signed out.
+  await Api.bootstrap(
+    onSignedOut: () => navigatorKey.currentState
+        ?.pushNamedAndRemoveUntil('/login', (route) => false),
+  );
+
   runApp(MyApp());
 }
 
@@ -57,6 +71,7 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: navigatorKey,
       theme: ThemeData(primarySwatch: Colors.blue),
       home: const AppInitializer(),
       routes: {
@@ -89,11 +104,22 @@ class _AppInitializerState extends State<AppInitializer> {
   Future<void> _checkServerConfig() async {
     // Kiểm tra xem đã cấu hình server chưa
     final isConfigured = await ServerConfigService.isConfigured();
-    
+
     setState(() {
       _isConfigured = isConfigured;
       _isChecking = false;
     });
+  }
+
+  /// Where to start.
+  ///
+  /// A provisioned kiosk goes straight to the station screen and never sees a
+  /// login: it has no account to sign in with. Everyone else lands on the login
+  /// screen -- a stored session is not trusted here, because only the server can
+  /// say whether the token is still good, and it will answer 401 if it is not.
+  Widget _startScreen() {
+    if (Api.isKiosk) return const MyHomePage(title: 'Kiosk');
+    return const LoginPage();
   }
 
   @override
@@ -109,7 +135,7 @@ class _AppInitializerState extends State<AppInitializer> {
 
     // Điều hướng dựa trên trạng thái cấu hình
     if (_isConfigured) {
-      return LoginPage();
+      return _startScreen();
     } else {
       return const ServerConfigPage();
     }
@@ -119,11 +145,18 @@ class _AppInitializerState extends State<AppInitializer> {
 class FCMService {
   static Future<void> initFCM() async {
     // Token
-    String? token = await FirebaseMessaging.instance.getToken();
-    globals.gFcmToken = token!;
+    // Nullable, and a null one is not fatal: FCM is unavailable on an emulator
+    // without Play Services, and attendance does not depend on it. v1 asserted
+    // it with `token!` and took the whole app down at startup instead.
+    final String? token = await FirebaseMessaging.instance.getToken();
+    // The next sign-in uploads this, and the server stores one push_tokens row
+    // per device -- so signing in on a second handset no longer stops the first
+    // from receiving anything, as it did when v1 kept a single column per user.
+    Session.instance.pushToken = token;
     AppLogger.fcm("FCM Token: $token");
 
     FirebaseMessaging.instance.onTokenRefresh.listen((newToken) {
+      Session.instance.pushToken = newToken;
       AppLogger.fcm("Token refreshed: $newToken");
     });
 

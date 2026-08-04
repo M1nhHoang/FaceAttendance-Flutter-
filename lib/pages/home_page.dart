@@ -1,18 +1,17 @@
 import 'dart:io';
-import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
-import 'package:http/http.dart' as http;
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:intl/intl.dart';
 import 'package:geocoding/geocoding.dart';
 import 'dart:async';
-import '../globals.dart' as globals;
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:flutter/services.dart';
+import '../api/api.dart';
+import 'station_setup_page.dart';
 
 final FlutterTts flutterTts = FlutterTts();
 
@@ -38,7 +37,6 @@ class _MyHomePageState extends State<MyHomePage>
   );
 
   bool _isSending = false;
-  String _serverUrl = "";
   XFile? _lastImage;
   String _lastResult = "";
   bool _isCameraStreamActive = false;
@@ -61,9 +59,6 @@ class _MyHomePageState extends State<MyHomePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Nếu muốn resolve tên miền async, gọi initIPAddress(); hiện để mặc định từ globals
-    _serverUrl = "${globals.API_BASE_URL}/recognize_station";
-
     _initLocationOnce();
     _requestPermissions().then((_) => _initializeCamera());
 
@@ -352,7 +347,7 @@ class _MyHomePageState extends State<MyHomePage>
               desiredAccuracy: LocationAccuracy.low,
               timeLimit: const Duration(seconds: 5),
             );
-            if (pos != null) return pos;
+            return pos;
           } catch (_) {}
           await Future.delayed(const Duration(milliseconds: 500));
         }
@@ -382,7 +377,7 @@ class _MyHomePageState extends State<MyHomePage>
               place.locality,
               place.administrativeArea,
               place.country,
-            ].where((e) => e != null && e!.isNotEmpty).join(', ');
+            ].where((e) => e != null && e.isNotEmpty).join(', ');
           }
           if (!mounted) return;
           setState(() {
@@ -408,6 +403,15 @@ class _MyHomePageState extends State<MyHomePage>
     }
   }
 
+  /// Submit one kiosk frame. Every recognised face in it becomes a check.
+  ///
+  /// Authenticated by the station key and the device code, not by a login: there
+  /// is no station account, and the database rejects a station check that names no
+  /// registered device. v1 sent a hardcoded `user_id="BaoLan"` and no key at all.
+  ///
+  /// The result is read per face, because each was written in its own
+  /// transaction: one person can be recorded, the next ignored for standing too
+  /// far away, and a third fail, all in the same frame.
   Future<void> _takePictureAndSend() async {
     if (_cameraController == null || !_cameraController!.value.isInitialized) {
       if (!mounted) return;
@@ -418,104 +422,85 @@ class _MyHomePageState extends State<MyHomePage>
     try {
       final file = await _cameraController!.takePicture();
 
+      // Attached when known, omitted when not: the schema takes both coordinates
+      // or neither, and a kiosk indoors often has no fix at all. v1 refused to
+      // send without one, which stopped the door working.
       if (_initialPosition == null) {
         await _initLocationOnce();
-        if (_initialPosition == null) {
-          if (!mounted) return;
-          setState(() {});
-          return;
-        }
       }
 
-      final sendTime = DateTime.now();
+      final result = await Api.attendance.stationCheck(
+        filePath: file.path,
+        latitude: _initialPosition?.latitude,
+        longitude: _initialPosition?.longitude,
+      );
 
-      final request = http.MultipartRequest('POST', Uri.parse(_serverUrl));
-      request.fields['user_id'] = "BaoLan";
-      request.fields['lat'] = _initialPosition!.latitude.toString();
-      request.fields['lng'] = _initialPosition!.longitude.toString();
-      request.fields['send_time'] = sendTime.toIso8601String();
-      request.fields['location'] = _initialAddress ?? 'Không xác định';
-      request.files.add(await http.MultipartFile.fromPath('image', file.path));
+      if (!mounted) return;
 
-      final streamedResponse = await request.send();
-      final respStr = await streamedResponse.stream.bytesToString();
-
-      if (streamedResponse.statusCode != 200) {
-        if (!mounted) return;
-        setState(() {});
-        if (kDebugMode) print("Server error: ${streamedResponse.statusCode}");
+      if (result.sawNobody) {
+        // An idle camera pointed at an empty doorway produces this continuously.
         return;
       }
 
-      final data = jsonDecode(respStr);
-      final results = data['results'];
-      final serverReceiveTimeStr = data['receive_time'];
-      final serverReceiveTime = serverReceiveTimeStr != null
-          ? DateTime.tryParse(serverReceiveTimeStr)
-          : null;
-      final location = _initialAddress ?? 'Không xác định';
+      final recorded = result.checkedIn;
+      final repeats = result.alreadyChecked;
 
-      if (results == null || results.isEmpty) {
-        if (!mounted) return;
-        setState(() {});
-        if (kDebugMode) print("No face recognized by server");
+      if (recorded.isEmpty && repeats.isEmpty) {
+        // Faces were seen but nobody was recognised, or they were too small to
+        // count. Not worth an overlay: the next frame is a second away.
+        if (kDebugMode) {
+          print("station frame: ${result.faces.length} face(s), none recorded");
+        }
         return;
       }
 
-      // Lọc những kết quả hợp lệ
-      final validResults = results.where((r) => r['check'] == true).toList();
+      final time = DateFormat('HH:mm:ss').format(DateTime.now());
+      final lines = <String>[];
 
-      if (validResults.isEmpty) {
-        if (kDebugMode)
-          print("All users just checked recently → do not show overlay");
-        return; // Không hiển thị gì nếu tất cả vừa check
+      for (final face in recorded) {
+        final confidence = face.confidence == null
+            ? ''
+            : ' (${(face.confidence! * 100).toStringAsFixed(0)}%)';
+        lines.add('✔️ ${face.fullName ?? 'Nhân viên'}$confidence');
+        await _sayHello(face.fullName ?? 'bạn');
+        if (!mounted) return;
+      }
+      for (final face in repeats) {
+        lines.add('ℹ️ ${face.fullName ?? 'Nhân viên'}: vừa chấm công');
       }
 
-      // Tổng hợp info cho tất cả user hợp lệ
-      String info = "";
-      final Set<String> greetedUsers =
-          {}; // để tránh gọi _sayHello nhiều lần cho cùng user
-
-      for (var result in validResults) {
-        final name = result['name'];
-        final confidenceRaw = result['match_confidence'];
-        final double? confidence = (confidenceRaw is num)
-            ? confidenceRaw.toDouble()
-            : double.tryParse("$confidenceRaw");
-
-        info += "👤 Name: $name\n✅ Accuracy: ${confidence ?? '-'}%\n";
-
-        if (name != "Unknown" && !greetedUsers.contains(name)) {
-          greetedUsers.add(name);
-          await _sayHello(name);
-          if (!mounted) return;
-        }
-      }
-
-      final DateFormat timeFormat = DateFormat('HH:mm:ss');
-      info +=
-          "⏱ Check in: ${serverReceiveTime != null ? timeFormat.format(serverReceiveTime.toLocal()) : 'Không có'}";
-      info += "\n📍 Position: $location";
+      lines.add('⏱ $time');
+      if (_initialAddress != null) lines.add('📍 $_initialAddress');
+      // Which unit the server accepted the frame as. Worth showing on a kiosk:
+      // it is the only way to see, at the door, which devices row this is.
+      if (result.device != null) lines.add('🖥 ${result.device}');
 
       if (!mounted) return;
       setState(() {
         _lastImage = file;
-        _lastResult = info;
+        _lastResult = lines.join('\n');
         _showOverlay = true;
       });
 
-      // Ẩn overlay sau 2 giây
       Future.delayed(const Duration(seconds: 2), () {
-        if (mounted) {
-          setState(() {
-            _showOverlay = false;
-          });
-        }
+        if (mounted) setState(() => _showOverlay = false);
       });
+    } on ApiException catch (error) {
+      if (!mounted) return;
 
-      if (kDebugMode) {
-        print("Recognition successful:\n$info");
-      }
+      // 401 invalid key, 403 unknown or disabled device, 503 station access not
+      // configured on this server. All three are provisioning problems, not
+      // something the person at the camera can fix by standing closer.
+      final provisioning = error.statusCode == 401 ||
+          error.isForbidden ||
+          error.isStationDisabled;
+      setState(() {
+        _lastResult = provisioning
+            ? '⚙️ Thiết bị chưa được cấp quyền: ${error.message}'
+            : error.message;
+        _showOverlay = true;
+      });
+      if (kDebugMode) print("station check failed: $error");
     } on PlatformException catch (e) {
       if (!mounted) return;
       setState(() {});
@@ -646,29 +631,6 @@ class _MyHomePageState extends State<MyHomePage>
     await flutterTts.speak("Chào $name");
   }
 
-  Future<void> _handleAddUnknown() async {
-    // if (_cameraController == null) return;
-    // // Dừng stream trước khi navigate
-    // _stopCameraStream();
-    // try {
-    //   await Navigator.push(
-    //     context,
-    //     MaterialPageRoute(
-    //       builder: (context) =>
-    //           AddUserPage(cameraController: _cameraController!),
-    //     ),
-    //   );
-    // } catch (e) {
-    //   if (kDebugMode) print("Navigate AddUserPage error: $e");
-    // } finally {
-    //   // Delay nhỏ để hệ thống resume an toàn
-    //   await Future.delayed(const Duration(milliseconds: 300));
-    //   if (mounted) {
-    //     _startCameraStream();
-    //   }
-    // }
-  }
-
   Widget _buildOverlayWidget() {
     return Positioned(
       bottom: 5,
@@ -760,6 +722,43 @@ class _MyHomePageState extends State<MyHomePage>
   // Build UI
   @override
   Widget build(BuildContext context) {
+    // Without both station credentials every frame would be refused with a 401 or
+    // a 403, once a second, silently. Say so instead of running the camera.
+    if (!StationConfig.instance.isProvisioned) {
+      return Scaffold(
+        backgroundColor: Colors.blueGrey[800],
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.point_of_sale, size: 64, color: Colors.white54),
+                const SizedBox(height: 16),
+                const Text(
+                  'Thiết bị chưa được cấu hình làm máy chấm công.\n'
+                  'Cần station key và mã thiết bị đã đăng ký.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white70),
+                ),
+                const SizedBox(height: 24),
+                ElevatedButton(
+                  onPressed: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const StationSetupPage()),
+                    );
+                    if (mounted) setState(() {});
+                  },
+                  child: const Text('Cấu hình'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: Colors.blueGrey[800],
       body: SafeArea(

@@ -1,0 +1,264 @@
+import '../local_time.dart';
+import 'enums.dart';
+import 'json_read.dart';
+
+/// One check: a fact, with no direction.
+///
+/// There is no check-in/check-out flag anywhere in v2. Arrival is the first check
+/// of the business day and departure the last, decided when the day closes, so a
+/// stray check can no longer flip a day into a wrong state. Anything in this app
+/// that wants to say "this was the arrival" must ask the [DaySummary] it came
+/// from, not the row.
+class TimeCheck {
+  final int id;
+  final DateTime loggedAt;
+  final CheckSource source;
+  final int? deviceId;
+  final double? matchScore;
+  final double? livenessScore;
+
+  /// Whether an evidence image exists. The bytes are NOT here: they come from
+  /// `GET /checks/<id>/photo` with an `image/jpeg` content type. v1 embedded two
+  /// base64 blobs in every row of every list, so opening a month of history
+  /// downloaded several megabytes of JPEG the screen never displayed.
+  final bool hasPhoto;
+
+  final double? latitude;
+  final double? longitude;
+
+  const TimeCheck({
+    required this.id,
+    required this.loggedAt,
+    required this.source,
+    this.deviceId,
+    this.matchScore,
+    this.livenessScore,
+    this.hasPhoto = false,
+    this.latitude,
+    this.longitude,
+  });
+
+  factory TimeCheck.fromJson(Map<String, dynamic> json) => TimeCheck(
+        id: asInt(json['id']),
+        loggedAt: LocalTime.parse(json['logged_at']) ?? DateTime(0),
+        source: CheckSource.parse(json['source']),
+        deviceId: asIntOrNull(json['device_id']),
+        matchScore: asDoubleOrNull(json['match_score']),
+        livenessScore: asDoubleOrNull(json['liveness_score']),
+        hasPhoto: asBool(json['has_photo']),
+        latitude: asDoubleOrNull(json['latitude']),
+        longitude: asDoubleOrNull(json['longitude']),
+      );
+
+  bool get hasCoordinates => latitude != null && longitude != null;
+}
+
+/// `GET /checks` -- one business day of checks, facts only.
+///
+/// This reads `time_logs`, so it works for TODAY, for which a timesheet cannot
+/// exist because the day is not over. It never carries a verdict. Anything about
+/// lateness, allowances or violations comes from `GET /timesheets` once the day is
+/// closed and `is_final` is set.
+class DaySummary {
+  final DateTime workDate;
+  final PresenceStatus status;
+
+  /// First check of the day -- the arrival, once the day has one.
+  final DateTime? firstCheck;
+
+  /// Last check of the day, and null while there is only one. A single check
+  /// means the departure is genuinely unknown, not that it equals the arrival.
+  final DateTime? lastCheck;
+
+  final int checkCount;
+
+  /// Span from first to last check so far. Not a payable figure and not a
+  /// verdict: the day is still running.
+  final int minutesSoFar;
+
+  final List<TimeCheck> checks;
+
+  /// The policy in force for this person on this day, when one governs them.
+  final ClockTime? expectedStart;
+  final ClockTime? expectedEnd;
+  final int? minWorkedMinutes;
+
+  const DaySummary({
+    required this.workDate,
+    required this.status,
+    required this.checkCount,
+    required this.minutesSoFar,
+    required this.checks,
+    this.firstCheck,
+    this.lastCheck,
+    this.expectedStart,
+    this.expectedEnd,
+    this.minWorkedMinutes,
+  });
+
+  factory DaySummary.fromJson(Map<String, dynamic> json) => DaySummary(
+        workDate: LocalTime.parse(json['work_date']) ?? DateTime.now(),
+        status: PresenceStatus.parse(json['status']),
+        firstCheck: LocalTime.parse(json['first_check']),
+        lastCheck: LocalTime.parse(json['last_check']),
+        checkCount: asInt(json['check_count']),
+        minutesSoFar: asInt(json['minutes_so_far']),
+        checks: asObjectList(json['checks']).map(TimeCheck.fromJson).toList(),
+        expectedStart: ClockTime.tryParse(json['expected_start']),
+        expectedEnd: ClockTime.tryParse(json['expected_end']),
+        minWorkedMinutes: asIntOrNull(json['min_worked_minutes']),
+      );
+
+  bool get hasChecks => checkCount > 0;
+
+  /// True while exactly one check exists. Nothing should be inferred from it
+  /// beyond "they are in": the day may still end normally.
+  bool get departureUnknown => checkCount == 1;
+
+  /// Minutes late against the policy start, or null when either fact is missing.
+  ///
+  /// Advisory only -- the grace window and the monthly allowance are what decide
+  /// whether this counts, and only the server knows how many allowances the month
+  /// has already spent. Never render this as a violation.
+  int? get minutesAfterExpectedStart {
+    final start = expectedStart;
+    final arrival = firstCheck;
+    if (start == null || arrival == null) return null;
+    final difference =
+        arrival.difference(start.on(arrival)).inMinutes;
+    return difference > 0 ? difference : 0;
+  }
+}
+
+/// What the server did with a submitted check.
+///
+/// [recorded] false is a normal outcome, not an error: the database absorbs a
+/// second check inside the 60-second debounce window and says so. v1 had two
+/// Python-side guards with different windows, so two frames half a second apart
+/// could both insert -- one person produced three shifts and six false violations
+/// inside 95 seconds. Show [reason] as reassurance, not as a failure.
+class CheckOutcome {
+  final bool recorded;
+  final String? reason;
+  final int? logId;
+  final DateTime? workDate;
+  final DateTime? loggedAt;
+
+  /// Recognition quality, on the two check routes that ran a face through it.
+  final double? confidence;
+  final double? distance;
+
+  /// `POST /checks/manual` only: the business day that was re-closed immediately
+  /// after the correction landed, so an old day's verdict is never left stale.
+  final DateTime? reclosed;
+
+  const CheckOutcome({
+    required this.recorded,
+    this.reason,
+    this.logId,
+    this.workDate,
+    this.loggedAt,
+    this.confidence,
+    this.distance,
+    this.reclosed,
+  });
+
+  factory CheckOutcome.fromJson(Map<String, dynamic> json) => CheckOutcome(
+        recorded: asBool(json['recorded']),
+        reason: asStringOrNull(json['reason']),
+        logId: asIntOrNull(json['log_id']),
+        workDate: LocalTime.parse(json['work_date']),
+        loggedAt: LocalTime.parse(json['logged_at']),
+        confidence: asDoubleOrNull(json['confidence']),
+        distance: asDoubleOrNull(json['distance']),
+        reclosed: LocalTime.parse(json['reclosed']),
+      );
+
+  /// The check was refused as a duplicate rather than accepted.
+  bool get isDuplicate => !recorded;
+}
+
+/// One face out of a kiosk frame.
+///
+/// A frame yields a list of these, one per detected face, because two people
+/// arriving together must both be recorded. Each was written in its own
+/// transaction, so a failure on the third face does not discard the first two --
+/// which is why [error] is per face and not per request.
+class StationFace {
+  final bool recognised;
+
+  /// Why this face was skipped before recognition was attempted: too small
+  /// (someone walking past in the background) or too weak a detection. Not a
+  /// failure -- a guess must not become an attendance row.
+  final String? ignored;
+
+  /// This one face could not be written. The rest of the frame still was.
+  final String? error;
+
+  final int? employeeId;
+  final String? fullName;
+  final double? distance;
+  final double? confidence;
+
+  /// Present when the face was recognised: what happened to the check.
+  final CheckOutcome? outcome;
+
+  const StationFace({
+    required this.recognised,
+    this.ignored,
+    this.error,
+    this.employeeId,
+    this.fullName,
+    this.distance,
+    this.confidence,
+    this.outcome,
+  });
+
+  factory StationFace.fromJson(Map<String, dynamic> json) {
+    final recognised = asBool(json['recognised']);
+    return StationFace(
+      recognised: recognised,
+      ignored: asStringOrNull(json['ignored']),
+      error: asStringOrNull(json['error']),
+      employeeId: asIntOrNull(json['employee_id']),
+      fullName: asStringOrNull(json['full_name']),
+      distance: asDoubleOrNull(json['distance']),
+      confidence: asDoubleOrNull(json['confidence']),
+      outcome: recognised ? CheckOutcome.fromJson(json) : null,
+    );
+  }
+
+  /// A face was seen but matched nobody: not enrolled, or not close enough.
+  bool get isStranger => !recognised && ignored == null && error == null;
+}
+
+/// The result of one kiosk frame.
+class StationCheckResult {
+  /// The device code the server accepted the frame under, echoed back so a kiosk
+  /// can show which unit it is registered as.
+  final String? device;
+
+  final List<StationFace> faces;
+
+  /// Set when the frame contained no face at all. Not an error: an idle camera
+  /// pointed at an empty doorway produces this continuously.
+  final String? message;
+
+  const StationCheckResult({
+    required this.faces,
+    this.device,
+    this.message,
+  });
+
+  /// The faces that produced an attendance row, in the order they were written.
+  List<StationFace> get checkedIn => faces
+      .where((face) => face.recognised && face.outcome?.recorded == true)
+      .toList();
+
+  /// Recognised, but inside the debounce window -- already checked this minute.
+  List<StationFace> get alreadyChecked => faces
+      .where((face) => face.recognised && face.outcome?.recorded == false)
+      .toList();
+
+  bool get sawNobody => faces.isEmpty;
+}

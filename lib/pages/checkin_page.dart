@@ -1,374 +1,268 @@
-import 'package:flutter/material.dart';
-import 'identification_page.dart';
-import 'package:intl/intl.dart';
-import 'package:intl/date_symbol_data_local.dart';
 import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'dart:convert';
-import 'dart:io';
-import 'package:http/http.dart' as http;
-import '../globals.dart' as globals;
-import 'logs_page.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:intl/intl.dart';
+
+import '../api/api.dart';
+import '../login_page/login_page.dart';
+import '../widgets/widgets.dart';
 import 'config_time_page.dart';
 import 'employee_list_page.dart';
-import '../login_page/login_page.dart';
+import 'identification_page.dart';
+import 'logs_page.dart';
 
+/// The employee's own screen: who they are, and what today's record says.
+///
+/// Rebuilt around two facts of the v2 contract. First, a check has no direction,
+/// so the paired Check-In / Check-Out buttons are gone -- there is one action and
+/// the server decides at the end of the day which check was the arrival. Second,
+/// today is never judged: `GET /checks` returns facts and no verdict, because the
+/// day is not over. So nothing here says "late" or "left early"; that appears in
+/// History once the day is closed.
 class CheckinPage extends StatefulWidget {
   const CheckinPage({super.key});
 
   @override
-  // ignore: library_private_types_in_public_api
-  _CheckinPageState createState() => _CheckinPageState();
+  State<CheckinPage> createState() => _CheckinPageState();
 }
-
-final String avatarUrl = "https://i.pravatar.cc/150";
 
 class _CheckinPageState extends State<CheckinPage> {
   String _timeString = '';
   Timer? _timer;
   bool _isLocaleReady = false;
 
-  DateTime? _checkinTime;
-  DateTime? _checkoutTime;
-
-  // --- New fields ---
-  List<Map<String, dynamic>> logs = [];
-  bool isLoadingLogs = false;
-  String errorMessage = '';
-  int totalTimeSecondsFromServer = 0; // lấy từ row đầu tiên
-
-  // --- User info fields ---
-  String userFullName = '';
-  String userPosition = '';
-  String? userImageBase64;
-  ImageProvider? _avatarImageProvider;
+  Employee? _me;
+  DaySummary? _day;
+  bool _isLoading = true;
+  String _errorMessage = '';
   int _currentIndex = 0;
+
+  final ScrollController _checkListController = ScrollController();
+
   @override
   void initState() {
     super.initState();
 
-    // Initialize locale
     initializeDateFormatting('vi_VN').then((_) {
+      if (!mounted) return;
       setState(() {
         _isLocaleReady = true;
         _timeString = _formatDateTime(DateTime.now());
       });
 
-      _timer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (_isLocaleReady) _updateTime();
       });
     });
 
-    fetchUserInfo(); // <-- API user_info
-    fetchTodayLogs(); // <-- API logs
+    _load();
 
     SystemChrome.setSystemUIOverlayStyle(
       SystemUiOverlayStyle.light.copyWith(statusBarColor: Colors.transparent),
     );
   }
 
-  final ScrollController _shiftListController = ScrollController();
   @override
   void dispose() {
     _timer?.cancel();
-    _shiftListController.dispose();
+    _checkListController.dispose();
     super.dispose();
   }
 
   void _updateTime() {
-    setState(() {
-      _timeString = _formatDateTime(DateTime.now());
-    });
+    setState(() => _timeString = _formatDateTime(DateTime.now()));
   }
 
-  String _formatDateTime(DateTime dateTime) {
+  String _formatDateTime(DateTime moment) {
     if (!_isLocaleReady) return '';
-    return DateFormat('EEEE, dd/MM/yyyy', 'en_US').format(dateTime);
+    return DateFormat('EEEE, dd/MM/yyyy', 'vi_VN').format(moment);
   }
 
-  Future<void> _onCheckIn() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => IdentificationPage(title: "check_in"),
-      ),
-    );
-    fetchTodayLogs();
-  }
-
-  void _onCheckOut() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => IdentificationPage(title: "check_out"),
-      ),
-    );
-    fetchTodayLogs();
-  }
-
-  Duration get totalDuration {
-    if (_checkinTime != null && _checkoutTime != null) {
-      return _checkoutTime!.difference(_checkinTime!);
-    }
-    return Duration.zero;
-  }
-
-  double get totalHoursDouble => totalDuration.inSeconds / 3600.0;
-
-  Duration get serverTotalDuration =>
-      Duration(seconds: totalTimeSecondsFromServer);
-  double get serverTotalHoursDouble => totalTimeSecondsFromServer / 3600.0;
-
-  double get displayHours => (totalTimeSecondsFromServer > 0)
-      ? serverTotalHoursDouble
-      : totalHoursDouble;
-  Duration get displayDuration =>
-      (totalTimeSecondsFromServer > 0) ? serverTotalDuration : totalDuration;
-
-  String get formattedTotal => _formatDuration(displayDuration);
-
-  String _formatDuration(Duration duration) {
-    return "${duration.inHours.toString().padLeft(2, '0')} : "
-        "${duration.inMinutes.remainder(60).toString().padLeft(2, '0')} : "
-        "${duration.inSeconds.remainder(60).toString().padLeft(2, '0')}";
-  }
-
-  // --- User info API ---
-  Future<void> fetchUserInfo() async {
-         final url =
-           "${globals.API_BASE_URL}/user_info?user=${globals.gUserLogin}";
-    try {
-      final response = await http
-          .get(Uri.parse(url))
-          .timeout(const Duration(seconds: 5));
-      if (response.statusCode == 200) {
-        final jsonData = jsonDecode(response.body);
-        if (jsonData['status'] == 'success') {
-          final user = jsonData['user'];
-          setState(() {
-            userFullName = user['full_name'] ?? '';
-            userPosition = user['position'] ?? '';
-            userImageBase64 = user['image_normal_base64'];
-
-            if (userImageBase64 != null) {
-              _avatarImageProvider = MemoryImage(
-                base64Decode(userImageBase64!),
-              );
-            } else {
-              _avatarImageProvider = NetworkImage("https://i.pravatar.cc/150");
-            }
-          });
-        }
-      }
-    } catch (e) {
-      print("fetchUserInfo error: $e");
-    }
-  }
-
-  // --- Logs API ---
-  String _buildTodayUrl() {
-    String today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-      return "${globals.API_BASE_URL}/logs/daily?date=$today&user=${globals.gUserLogin}";
-  }
-
-  DateTime? _parseDateTime(dynamic v) {
-    if (v == null) return null;
-    try {
-      if (v is int) return DateTime.fromMillisecondsSinceEpoch(v * 1000);
-      if (v is double)
-        return DateTime.fromMillisecondsSinceEpoch((v * 1000).toInt());
-      if (v is String) {
-        final s = v.trim();
-        if (s.contains(' ')) return DateTime.parse(s.replaceFirst(' ', 'T'));
-        return DateTime.parse(s);
-      }
-    } catch (e) {}
-    return null;
-  }
-
-  int _parseInt(dynamic v) {
-    if (v == null) return 0;
-    if (v is int) return v;
-    if (v is double) return v.toInt();
-    if (v is String) return int.tryParse(v) ?? 0;
-    return 0;
-  }
-
-  Future<void> fetchTodayLogs() async {
+  /// Identity and today's checks, in parallel.
+  ///
+  /// `/me` re-reads the account from the database, so a role change or a
+  /// deactivation that happened while the app was closed is picked up here rather
+  /// than being discovered later by a 403 on some other screen.
+  Future<void> _load() async {
     if (!mounted) return;
     setState(() {
-      isLoadingLogs = true;
-      errorMessage = '';
+      _isLoading = true;
+      _errorMessage = '';
     });
 
-    final url = _buildTodayUrl();
-
     try {
-      final response = await http
-          .get(Uri.parse(url))
-          .timeout(const Duration(seconds: 15));
-      if (response.statusCode == 200) {
-        final jsonData = jsonDecode(response.body);
-        final List<dynamic> newLogs = jsonData['logs'] ?? [];
+      final results = await Future.wait([
+        Api.auth.me(),
+        Api.attendance.today(),
+      ]);
 
-        if (!mounted) return;
-        setState(() {
-          logs = newLogs.map((e) => Map<String, dynamic>.from(e)).toList();
-          if (logs.isNotEmpty) {
-            totalTimeSecondsFromServer =
-                _parseInt(logs.first['total_time']) * 60;
-            _checkinTime = _parseDateTime(logs.last['checkin_time']);
-            _checkoutTime = _parseDateTime(logs.last['checkout_time']);
-          } else {
-            totalTimeSecondsFromServer = 0;
-            _checkinTime = null;
-            _checkoutTime = null;
-          }
-          isLoadingLogs = false;
-        });
-      } else {
-        if (!mounted) return;
-        setState(() {
-          errorMessage = '❌ Server trả về lỗi: ${response.statusCode}';
-          isLoadingLogs = false;
-        });
-      }
-    } on TimeoutException {
       if (!mounted) return;
       setState(() {
-        errorMessage = '⚠️ Kết nối quá thời gian. Vui lòng thử lại.';
-        isLoadingLogs = false;
+        _me = results[0] as Employee;
+        _day = results[1] as DaySummary;
+        _isLoading = false;
       });
-    } on SocketException {
+    } on ApiException catch (error) {
       if (!mounted) return;
       setState(() {
-        errorMessage = '⚠️ Mất kết nối mạng. Kiểm tra wifi/server.';
-        isLoadingLogs = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        errorMessage = '❌ Lỗi không xác định: $e';
-        isLoadingLogs = false;
+        // A 401 is already handled globally -- the API layer clears the session
+        // and the app returns to the login screen -- so this only has to explain
+        // the failures the user can act on.
+        _errorMessage = error.message;
+        _isLoading = false;
       });
     }
   }
 
-  String _formatTime(String? datetime) {
-    if (datetime == null || datetime.isEmpty) return "--";
+  Future<void> _refreshDay() async {
     try {
-      final dt = DateTime.parse(datetime);
-      return DateFormat("HH:mm:ss").format(dt);
-    } catch (_) {
-      return "--";
+      final day = await Api.attendance.today();
+      if (!mounted) return;
+      setState(() => _day = day);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _errorMessage = error.message);
     }
   }
 
-  Widget _buildShiftList() {
-    if (logs.isEmpty) {
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          // ✅ Chiều cao tính theo phần trăm vùng hiển thị
-          double height = constraints.maxHeight * 0.3;
+  /// One action, no direction.
+  Future<void> _onCheck() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const IdentificationPage()),
+    );
+    await _refreshDay();
+  }
 
-          // ✅ Xác định thiết bị: tablet nếu chiều rộng > 600px
-          bool isTablet = MediaQuery.of(context).size.width > 600;
+  Future<void> _logout() async {
+    await Api.auth.logout();
+    if (!mounted) return;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const LoginPage()),
+    );
+  }
 
-          // ✅ Giới hạn linh hoạt theo thiết bị
-          double maxClamp = isTablet ? 350 : 200;
-          return SizedBox(
-            height: height.clamp(150, maxClamp), // Giới hạn min-max
-            child: Padding(
-              padding: const EdgeInsets.only(top: 16.0),
-              child: Row(
-                children: const [
-                  Text(
-                    "Shift 1:",
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      "Online --:--:--",
-                      style: TextStyle(color: Colors.green),
-                    ),
-                  ),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      "Offline --:--:--",
-                      style: TextStyle(color: Colors.red),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      );
-    }
+  /// Minutes between the first and last check so far.
+  ///
+  /// A span, not a payable figure and not a verdict: the day is still running and
+  /// a second check means the person stepped out, not that they finished.
+  int get _minutesPresent => _day?.minutesSoFar ?? 0;
 
-    final sortedLogs = List<Map<String, dynamic>>.from(logs)
-      ..sort((a, b) => (b['ca'] ?? 0).compareTo(a['ca'] ?? 0));
+  int get _targetMinutes => _day?.minWorkedMinutes ?? 480;
+
+  String get _presenceLabel => formatMinutes(_minutesPresent);
+
+  String _timeOnly(DateTime? moment) =>
+      moment == null ? '--:--' : DateFormat('HH:mm:ss').format(moment);
+
+  Widget _buildStatusLine() {
+    final day = _day;
+    if (day == null) return const SizedBox.shrink();
+
+    final expected = day.expectedStart;
+    return Column(
+      children: [
+        Text(
+          day.status.label,
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: Colors.black87,
+          ),
+        ),
+        if (expected != null)
+          Text(
+            'Giờ vào theo quy định: ${expected.format()}',
+            style: const TextStyle(fontSize: 12, color: Colors.black54),
+          ),
+        // Stated as unknown, deliberately. One check means the departure was
+        // never recorded; showing the arrival time twice would invent one.
+        if (day.departureUnknown)
+          const Text(
+            'Chưa có lượt chấm ra',
+            style: TextStyle(fontSize: 12, color: Colors.deepOrange),
+          ),
+      ],
+    );
+  }
+
+  /// The day's checks, earliest first. Replaces v1's shift list: there are no
+  /// shifts in v2, only the checks themselves.
+  Widget _buildCheckList() {
+    final checks = _day?.checks ?? const <TimeCheck>[];
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        double listHeight = constraints.maxHeight * 0.3;
-        // ✅ Xác định tablet hay không
-        bool isTablet = MediaQuery.of(context).size.width > 600;
+        final isTablet = MediaQuery.of(context).size.width > 600;
+        final maxHeight = (constraints.maxHeight * 0.3).clamp(
+          150.0,
+          isTablet ? 350.0 : 200.0,
+        );
 
-        // ✅ Giới hạn khác nhau cho tablet / phone
-        double maxClamp = isTablet ? 350 : 200;
+        if (checks.isEmpty) {
+          return SizedBox(
+            height: maxHeight,
+            child: const Center(
+              child: Text(
+                'Hôm nay chưa có lượt chấm nào',
+                style: TextStyle(color: Colors.black54),
+              ),
+            ),
+          );
+        }
+
         return ConstrainedBox(
-          constraints: BoxConstraints(
-        maxHeight: listHeight.clamp(150, maxClamp),
-      ),
+          constraints: BoxConstraints(maxHeight: maxHeight),
           child: Scrollbar(
-            controller: _shiftListController,
+            controller: _checkListController,
             thumbVisibility: true,
             child: ListView.builder(
-              controller: _shiftListController,
-              itemCount: sortedLogs.length,
+              controller: _checkListController,
+              itemCount: checks.length,
               itemBuilder: (context, index) {
-                final log = sortedLogs[index];
-                final ca = log['ca'] ?? index + 1;
-                final checkin = _formatTime(log['checkin_time']);
-                final checkout = _formatTime(log['checkout_time']);
+                final check = checks[index];
+                final isFirst = index == 0;
+                final isLast = index == checks.length - 1 && checks.length > 1;
 
                 return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4.0),
+                  padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Row(
                     children: [
-                      SizedBox(
-                        width: constraints.maxWidth * 0.2,
-                        child: Text(
-                          "Shift $ca:",
-                          style: const TextStyle(
+                      if (check.hasPhoto)
+                        AuthImage.check(check.id, size: 32)
+                      else
+                        const Icon(Icons.face, size: 32, color: Colors.grey),
+                      const SizedBox(width: 10),
+                      Text(
+                        _timeOnly(check.loggedAt),
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(width: 10),
+                      SourceChip(check.source),
+                      const Spacer(),
+                      // Which check was the arrival is a property of the day, not
+                      // of the row, so it is labelled from its position.
+                      if (isFirst)
+                        const Text(
+                          'Vào',
+                          style: TextStyle(
+                            color: Colors.green,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        )
+                      else if (isLast)
+                        const Text(
+                          'Ra',
+                          style: TextStyle(
+                            color: Colors.red,
                             fontWeight: FontWeight.bold,
                             fontSize: 12,
                           ),
                         ),
-                      ),
-                      SizedBox(
-                        width: constraints.maxWidth * 0.4,
-                        child: Text(
-                          "Online $checkin",
-                          style: const TextStyle(
-                            color: Colors.green,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      SizedBox(
-                        width: constraints.maxWidth * 0.4,
-                        child: Text(
-                          "Offline $checkout",
-                          style: const TextStyle(
-                            color: Colors.red,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
                     ],
                   ),
                 );
@@ -380,42 +274,27 @@ class _CheckinPageState extends State<CheckinPage> {
     );
   }
 
-
-  String getGreeting() {
+  String _greeting() {
     final hour = DateTime.now().hour;
-    if (hour >= 5 && hour < 12) {
-      return "Good Morning";
-    } else if (hour >= 12 && hour < 18) {
-      return "Good Afternoon";
-    } else {
-      return "Good Evening";
-    }
+    if (hour >= 5 && hour < 12) return 'Chào buổi sáng';
+    if (hour >= 12 && hour < 18) return 'Chào buổi chiều';
+    return 'Chào buổi tối';
   }
 
   @override
   Widget build(BuildContext context) {
-    double progressValue = displayHours / 8.0;
-    if (progressValue > 1) progressValue = 1.0;
+    final progress =
+        (_minutesPresent / (_targetMinutes == 0 ? 480 : _targetMinutes))
+            .clamp(0.0, 1.0);
+    final canManage = Session.instance.role.canManage;
 
     return Scaffold(
       appBar: PreferredSize(
         preferredSize: const Size.fromHeight(0),
         child: AppBar(
           automaticallyImplyLeading: false,
-          backgroundColor: Colors.transparent,
+          backgroundColor: const Color.fromARGB(255, 179, 166, 228),
           elevation: 0,
-          flexibleSpace: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  const Color.fromARGB(255, 179, 166, 228),
-                  const Color.fromARGB(255, 179, 166, 228),
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-            ),
-          ),
         ),
       ),
       body: Container(
@@ -436,44 +315,38 @@ class _CheckinPageState extends State<CheckinPage> {
                   horizontal: 20,
                   vertical: 20,
                 ),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      const Color.fromARGB(255, 179, 166, 228),
-                      const Color.fromARGB(255, 179, 166, 228),
-                    ],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: const BorderRadius.only(
+                decoration: const BoxDecoration(
+                  color: Color.fromARGB(255, 179, 166, 228),
+                  borderRadius: BorderRadius.only(
                     bottomLeft: Radius.circular(25),
                     bottomRight: Radius.circular(25),
                   ),
                 ),
                 child: Row(
                   children: [
-                    CircleAvatar(
-                      radius: 40,
-                      backgroundImage:
-                          _avatarImageProvider ??
-                          NetworkImage("https://i.pravatar.cc/150"),
-                    ),
+                    // The enrolled face, from its own endpoint. v1 shipped a
+                    // base64 copy of it inside the user_info JSON.
+                    if (_me != null)
+                      AuthImage.face(_me!.id, size: 80)
+                    else
+                      const CircleAvatar(
+                        radius: 40,
+                        child: Icon(Icons.person, size: 36),
+                      ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            getGreeting(),
-                            style: TextStyle(
+                            _greeting(),
+                            style: const TextStyle(
                               fontSize: 14,
                               color: Colors.black54,
                             ),
                           ),
                           Text(
-                            userFullName.isNotEmpty
-                                ? userFullName
-                                : "Loading ...",
+                            _me?.displayName ?? 'Đang tải ...',
                             style: const TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.bold,
@@ -481,7 +354,7 @@ class _CheckinPageState extends State<CheckinPage> {
                             ),
                           ),
                           Text(
-                            userPosition.isNotEmpty ? userPosition : "",
+                            _me?.subtitle ?? '',
                             style: const TextStyle(color: Colors.black54),
                           ),
                         ],
@@ -492,20 +365,15 @@ class _CheckinPageState extends State<CheckinPage> {
                         Icons.keyboard_return,
                         color: Colors.purple,
                       ),
-                      tooltip: "Logout",
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const LoginPage()),
-                        );
-                      },
+                      tooltip: 'Đăng xuất',
+                      onPressed: _logout,
                     ),
                   ],
                 ),
               ),
 
               const SizedBox(height: 20),
-              // Work Time Card
+
               Expanded(
                 child: SingleChildScrollView(
                   child: Center(
@@ -520,8 +388,6 @@ class _CheckinPageState extends State<CheckinPage> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           const SizedBox(height: 10),
-
-                          // Vòng tròn progress
                           Stack(
                             alignment: Alignment.center,
                             children: [
@@ -539,7 +405,7 @@ class _CheckinPageState extends State<CheckinPage> {
                                 width: 180,
                                 height: 180,
                                 child: TweenAnimationBuilder<double>(
-                                  tween: Tween(begin: 0, end: progressValue),
+                                  tween: Tween(begin: 0, end: progress),
                                   duration: const Duration(seconds: 2),
                                   builder: (context, value, child) {
                                     return CircularProgressIndicator(
@@ -555,22 +421,25 @@ class _CheckinPageState extends State<CheckinPage> {
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
                                   const SizedBox(height: 16),
+                                  // Not "total working hours": that is decided
+                                  // when the day closes, and this span includes
+                                  // any time spent away in the middle of it.
                                   const Text(
-                                    "Total working hours",
+                                    'Thời gian có mặt',
                                     style: TextStyle(
                                       fontSize: 14,
                                       color: Colors.black54,
                                     ),
                                   ),
                                   Text(
-                                    formattedTotal,
+                                    _presenceLabel,
                                     style: const TextStyle(
                                       fontSize: 20,
                                       fontWeight: FontWeight.bold,
                                       color: Colors.black87,
                                     ),
                                   ),
-                                  const SizedBox(height: 16),
+                                  const SizedBox(height: 8),
                                   Text(
                                     _timeString,
                                     textAlign: TextAlign.center,
@@ -584,12 +453,33 @@ class _CheckinPageState extends State<CheckinPage> {
                               ),
                             ],
                           ),
-
-                          const SizedBox(height: 15),
-
-                          // Danh sách ca làm việc
-                          _buildShiftList(), // Bỏ Flexible, dùng SingleChildScrollView
-
+                          const SizedBox(height: 12),
+                          _buildStatusLine(),
+                          const SizedBox(height: 12),
+                          if (_isLoading)
+                            const Padding(
+                              padding: EdgeInsets.all(24),
+                              child: CircularProgressIndicator(),
+                            )
+                          else if (_errorMessage.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                children: [
+                                  Text(
+                                    _errorMessage,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(color: Colors.red),
+                                  ),
+                                  TextButton(
+                                    onPressed: _load,
+                                    child: const Text('Thử lại'),
+                                  ),
+                                ],
+                              ),
+                            )
+                          else
+                            _buildCheckList(),
                           const SizedBox(height: 15),
                         ],
                       ),
@@ -597,90 +487,31 @@ class _CheckinPageState extends State<CheckinPage> {
                   ),
                 ),
               ),
-              SizedBox(height: 20),
-              // Check-in / Check-out buttons
+
+              const SizedBox(height: 20),
+
+              // One button. There is nothing to pair it with: the first check of
+              // the day is the arrival and the last is the departure, so the app
+              // cannot know which this one will turn out to be.
               SizedBox(
                 height: 50,
                 width: MediaQuery.of(context).size.width * 0.9,
-                child: Row(
-                  children: [
-                    if (_checkinTime == null && _checkoutTime == null) ...[
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: _onCheckIn,
-                          icon: const Icon(Icons.login),
-                          label: const Text("Check-In"),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.green,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 20),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: null,
-                          icon: const Icon(Icons.logout),
-                          label: const Text("Check-Out"),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.grey,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                        ),
-                      ),
-                    ] else if (_checkinTime != null &&
-                        _checkoutTime == null) ...[
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: null,
-                          icon: const Icon(Icons.login),
-                          label: const Text("Check-In"),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.grey,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 20),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: _onCheckOut,
-                          icon: const Icon(Icons.logout),
-                          label: const Text("Check-Out"),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.redAccent.shade100,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                        ),
-                      ),
-                    ] else if (_checkinTime != null &&
-                        _checkoutTime != null) ...[
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: () async {
-                            await fetchTodayLogs();
-                            setState(() {
-                              _checkinTime = null;
-                              _checkoutTime = null;
-                            });
-                          },
-                          icon: const Icon(Icons.refresh),
-                          label: const Text("New Time"),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.deepPurple,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
+                child: ElevatedButton.icon(
+                  onPressed: _onCheck,
+                  icon: const Icon(Icons.center_focus_strong),
+                  label: const Text('Chấm công'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.green,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                  ),
                 ),
               ),
-              SizedBox(height: 25),
-              // BottomNavigationBar với gradient
+
+              const SizedBox(height: 25),
+
               Padding(
-                padding: const EdgeInsets.all(0),
+                padding: EdgeInsets.zero,
                 child: ClipRRect(
                   borderRadius: const BorderRadius.only(
                     topLeft: Radius.circular(30),
@@ -709,8 +540,7 @@ class _CheckinPageState extends State<CheckinPage> {
                       ),
                       child: BottomNavigationBar(
                         type: BottomNavigationBarType.fixed,
-                        backgroundColor:
-                            Colors.green.shade100, // để hiện gradient
+                        backgroundColor: Colors.green.shade100,
                         currentIndex: _currentIndex,
                         selectedItemColor: Colors.purple,
                         unselectedItemColor: Colors.grey,
@@ -718,56 +548,45 @@ class _CheckinPageState extends State<CheckinPage> {
                           if (index == 1) {
                             await Navigator.push(
                               context,
-                              MaterialPageRoute(
-                                builder: (context) => LogsPage(),
-                              ),
+                              MaterialPageRoute(builder: (_) => const LogsPage()),
                             );
-                          } else if (index == 2 &&
-                              (globals.gUserLogin == "hradmin" ||
-                                  globals.gUserLogin == "hradmin1")) {
-                            // await Navigator.push(
-                            //   context,
-                            //   MaterialPageRoute(
-                            //     builder: (context) => CreateAccountPage(),
-                            //   ),
-                            // );
+                          } else if (index == 2 && canManage) {
+                            // Gated on the role the server sent, not on a
+                            // username the client held. v1 compared the typed
+                            // name to the literal "hradmin" here.
                             await Navigator.push(
                               context,
                               MaterialPageRoute(
-                                builder: (context) => EmployeeListPage(),
+                                builder: (_) => const EmployeeListPage(),
                               ),
                             );
-                          } else if (index == 3 &&
-                              (globals.gUserLogin == "hradmin" ||
-                                  globals.gUserLogin == "hradmin1")) {
+                          } else if (index == 3 && canManage) {
                             await Navigator.push(
                               context,
                               MaterialPageRoute(
-                                builder: (context) => ConfigTimePage(),
+                                builder: (_) => const ConfigTimePage(),
                               ),
                             );
                           } else {
-                            setState(() {
-                              _currentIndex = index;
-                            });
+                            setState(() => _currentIndex = index);
                           }
                         },
                         items: const [
                           BottomNavigationBarItem(
                             icon: Icon(Icons.check_circle),
-                            label: "Timekeeping",
+                            label: 'Chấm công',
                           ),
                           BottomNavigationBarItem(
                             icon: Icon(Icons.history),
-                            label: "History",
+                            label: 'Lịch sử',
                           ),
                           BottomNavigationBarItem(
                             icon: Icon(Icons.admin_panel_settings),
-                            label: "HR",
+                            label: 'Nhân sự',
                           ),
                           BottomNavigationBarItem(
-                            icon: Icon(Icons.person),
-                            label: "Settings",
+                            icon: Icon(Icons.settings),
+                            label: 'Cài đặt',
                           ),
                         ],
                       ),

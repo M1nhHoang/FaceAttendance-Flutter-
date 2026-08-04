@@ -1,0 +1,122 @@
+/// The FaceAttendance v2 client.
+///
+/// One entry point for the whole API: `Api.auth`, `Api.employees`,
+/// `Api.attendance`, `Api.timesheets`, `Api.policies`, `Api.devices`.
+///
+/// ```dart
+/// await Api.bootstrap(onSignedOut: () => goToLogin());
+/// final today = await Api.attendance.today();
+/// ```
+///
+/// ## What this layer assumes about the server
+///
+/// Schema v2, PostgreSQL, `/api/v1`. The contract differs from v1 in ways the
+/// screens have to know about, so they are stated once here:
+///
+/// * **Envelope.** `{"ok": true, "data": ...}` or `{"ok": false, "error": "..."}`,
+///   and a failure keeps its real HTTP status. Failures arrive as [ApiException],
+///   never as a null result -- so `try`/`catch`, not `if (result['success'])`.
+/// * **Timestamps** are ISO-8601 with no zone: wall-clock time, nothing to
+///   convert. See [LocalTime]; never call `toUtc()` on a value bound for the wire.
+/// * **Auth** is `Authorization: Bearer` only. `employee.role` from `/login`
+///   decides what the UI offers; the server decides what is allowed.
+/// * **No check direction.** A check is a check. Arrival is the first of the
+///   business day and departure the last, so there is no check-in/check-out pair
+///   to track and no shift ordinal.
+/// * **Today is facts, closed days are verdicts.** `/checks` never judges;
+///   `/timesheets` judges only days that have ended.
+/// * **`worked_minutes` may be null**, meaning the departure is unknown. Render it
+///   as unknown -- never as 0.
+/// * **Photos are endpoints** returning `image/jpeg`, not base64 fields.
+/// * **`employee_code` is not `id`.** The first is payroll's reference, the second
+///   is what every route accepts.
+///
+/// ## v1 screens with no v2 endpoint behind them
+///
+/// These are not oversights in this client -- the server does not offer them:
+///
+/// * **Self-registration** (`/register`, `/register_info`, confirm-account). HR
+///   creates people with `POST /employees`; there is no public sign-up.
+/// * **Self-service password change** for an ordinary employee. The profile
+///   PATCH route requires HR or admin, so the v1 change-password screen has no
+///   equivalent an employee can reach on their own.
+/// * **Excel/PDF export and the e-mail send** (`/send_email`). Deferred with
+///   `report_service.py`; the data is all reachable through `/timesheets`.
+/// * **Push notifications.** The `notifications` and `push_tokens` tables exist
+///   and `/login` stores the FCM token, but nothing on the server produces or
+///   dispatches a message yet, so no reminder or violation notice is delivered.
+/// * **Per-shift "Ca 1 / Ca 2"**. v2 records only the two day endpoints, so
+///   per-shift rows and their minutes have no source.
+/// * **`/config`, `/attendance_config`, `/rules`.** Replaced by `/groups` and
+///   `/policies`, which are dated rather than global.
+library;
+
+import 'api_client.dart';
+import 'endpoints/attendance_endpoints.dart';
+import 'endpoints/auth_endpoints.dart';
+import 'endpoints/device_endpoints.dart';
+import 'endpoints/employee_endpoints.dart';
+import 'endpoints/policy_endpoints.dart';
+import 'endpoints/timesheet_endpoints.dart';
+import 'local_time.dart';
+import 'session.dart';
+import 'station_config.dart';
+
+export 'api_client.dart' show ApiClient, ApiEnvelope;
+export 'api_exception.dart';
+export 'employee_scope.dart';
+export 'local_time.dart';
+export 'models/attendance.dart';
+export 'models/device.dart';
+export 'models/employee.dart';
+export 'models/enums.dart';
+export 'models/paged.dart';
+export 'models/policy.dart';
+export 'models/timesheet.dart';
+export 'session.dart';
+export 'station_config.dart';
+
+class Api {
+  const Api._();
+
+  static final ApiClient client = ApiClient.instance;
+
+  static final AuthEndpoints auth = AuthEndpoints(client);
+  static final EmployeeEndpoints employees = EmployeeEndpoints(client);
+  static final AttendanceEndpoints attendance = AttendanceEndpoints(client);
+  static final TimesheetEndpoints timesheets = TimesheetEndpoints(client);
+  static final PolicyEndpoints policies = PolicyEndpoints(client);
+  static final DeviceEndpoints devices = DeviceEndpoints(client);
+
+  /// Restore the stored session and kiosk settings, and decide where to start.
+  ///
+  /// Call once before the first frame. [onSignedOut] fires whenever any request
+  /// gets a 401 -- the token expired, or the account was deactivated while the app
+  /// was open -- and is the single place the app has to handle that, instead of
+  /// every screen inspecting a status code.
+  static Future<void> bootstrap({void Function()? onSignedOut}) async {
+    await Future.wait([
+      Session.instance.restore(),
+      StationConfig.instance.restore(),
+    ]);
+
+    client.onUnauthorized = () {
+      // Drop the dead token first: anything retried before it is cleared would
+      // send the same credential and fail identically.
+      Session.instance.clear();
+      onSignedOut?.call();
+    };
+  }
+
+  /// Whether a session is stored. Not proof it is still valid -- the account may
+  /// have been deactivated since. `Api.auth.me()` is what confirms it.
+  static bool get isSignedIn => Session.instance.isSignedIn;
+
+  /// This installation is a kiosk, and has both station credentials.
+  static bool get isKiosk =>
+      StationConfig.instance.kioskMode && StationConfig.instance.isProvisioned;
+
+  /// Convenience re-export so a screen does not import the time helper directly
+  /// to format one date for a query.
+  static String formatDate(DateTime day) => LocalTime.formatDate(day);
+}

@@ -1,0 +1,170 @@
+import 'dart:typed_data';
+
+import '../api_client.dart';
+import '../models/employee.dart';
+import '../models/enums.dart';
+import '../models/json_read.dart';
+import '../models/paged.dart';
+
+/// `/employees` and face enrolment.
+class EmployeeEndpoints {
+  const EmployeeEndpoints(this._client);
+
+  final ApiClient _client;
+
+  /// The roster.
+  ///
+  /// Trimmed for an ordinary employee: id, code, name, position, team and whether
+  /// a face is enrolled. Login names, roles, emails and phone numbers are returned
+  /// only to a privileged caller, so check [Employee.isFullRecord] rather than
+  /// assuming a null email means the field is empty.
+  ///
+  /// Paged by offset. `total` is the count matching the filter, so [Paged.hasMore]
+  /// is the correct end-of-list test -- there is no page number to keep in step.
+  Future<Paged<Employee>> list({
+    bool includeInactive = false,
+    int limit = 200,
+    int offset = 0,
+  }) async {
+    final envelope = await _client.get('/employees', query: {
+      if (includeInactive) 'include_inactive': 'true',
+      'limit': limit,
+      'offset': offset,
+    });
+    return Paged.fromEnvelope(
+      envelope.list.map(Employee.fromJson).toList(),
+      envelope.meta,
+    );
+  }
+
+  /// One person in full. Allowed for yourself, or for anyone if privileged.
+  Future<Employee> get(int employeeId) async =>
+      Employee.fromJson((await _client.get('/employees/$employeeId')).object);
+
+  /// Add someone. HR or admin.
+  ///
+  /// [employeeCode] is the payroll reference and is unique -- which is why the
+  /// real v1 data cannot be imported as it stands: three accounts there share the
+  /// code `001`. A person with no [loginName] and no [password] exists and can be
+  /// recognised at a kiosk, but cannot sign in.
+  Future<Employee> create({
+    required String employeeCode,
+    required String fullName,
+    String? loginName,
+    String? password,
+    Role role = Role.employee,
+    int? groupId,
+    String? email,
+    String? phone,
+    String? position,
+    String? team,
+  }) async {
+    final envelope = await _client.post('/employees', body: {
+      'employee_code': employeeCode.trim(),
+      'full_name': fullName.trim(),
+      if (loginName != null && loginName.trim().isNotEmpty)
+        'login_name': loginName.trim(),
+      if (password != null && password.isNotEmpty) 'password': password,
+      'role': role.wire,
+      if (groupId != null) 'group_id': groupId,
+      if (email != null && email.isNotEmpty) 'email': email,
+      if (phone != null && phone.isNotEmpty) 'phone': phone,
+      if (position != null && position.isNotEmpty) 'position': position,
+      if (team != null && team.isNotEmpty) 'team': team,
+    });
+    return Employee.fromJson(envelope.object);
+  }
+
+  /// Edit a profile. HR or admin only -- including the password field.
+  ///
+  /// Two rules the server enforces and the UI should mirror: only an admin may
+  /// change a [role], and nobody may change their own, because otherwise an HR
+  /// account promotes itself to admin through the ordinary profile-edit form.
+  ///
+  /// There is no self-service password change for an ordinary employee: this route
+  /// requires HR or admin, so that screen must be reached through them.
+  Future<Employee> update(
+    int employeeId, {
+    String? fullName,
+    String? email,
+    String? phone,
+    String? position,
+    String? team,
+    int? groupId,
+    Role? role,
+    String? password,
+  }) async {
+    final envelope = await _client.patch('/employees/$employeeId', body: {
+      if (fullName != null) 'full_name': fullName,
+      if (email != null) 'email': email,
+      if (phone != null) 'phone': phone,
+      if (position != null) 'position': position,
+      if (team != null) 'team': team,
+      if (groupId != null) 'group_id': groupId,
+      if (role != null) 'role': role.wire,
+      if (password != null && password.isNotEmpty) 'password': password,
+    });
+    return Employee.fromJson(envelope.object);
+  }
+
+  /// Soft delete: the person stops being recognised, their history stays.
+  ///
+  /// There is no hard delete, deliberately. In v1 deleting a user also deleted
+  /// every attendance row bearing their name. This removes their face rows -- the
+  /// returned count says how many -- and sets the account inactive.
+  ///
+  /// Refused for your own account, and refused for an admin unless you are one.
+  /// [reactivate] is the way back.
+  Future<int> deactivate(int employeeId) async {
+    final envelope = await _client.delete('/employees/$employeeId');
+    return asInt(envelope.object['face_rows_removed']);
+  }
+
+  /// Bring a deactivated account back. Admin only.
+  ///
+  /// The person still has no enrolled face -- deactivation removed those rows --
+  /// so [enrolFace] has to be run again before they can be recognised.
+  Future<Employee> reactivate(int employeeId) async => Employee.fromJson(
+      (await _client.post('/employees/$employeeId/reactivate')).object);
+
+  /// Enrol or replace this person's face from one frame. HR or admin.
+  ///
+  /// The frame must hold exactly one face: zero and two are both refused with 422,
+  /// because guessing which of two faces to store is how the wrong person ends up
+  /// recognised. Re-enrolling replaces the stored vector rather than adding
+  /// another -- in v1 a second registration appended more vectors and the index
+  /// averaged them, so every accidental repeat quietly degraded recognition.
+  Future<FaceEnrolment> enrolFace(
+    int employeeId, {
+    String? filePath,
+    List<int>? bytes,
+  }) async {
+    final envelope = await _client.postImage(
+      '/employees/$employeeId/face',
+      filePath: filePath,
+      bytes: bytes,
+      filename: 'enrol_$employeeId.jpg',
+    );
+    return FaceEnrolment.fromJson(envelope.object);
+  }
+
+  /// The enrolled photo as JPEG bytes. 404 when nobody enrolled one.
+  ///
+  /// Five real employees have embeddings but no stored image, which is why
+  /// `employee_faces.image` is nullable and why this can legitimately 404 for
+  /// someone who is nonetheless recognised.
+  Future<Uint8List> faceImage(
+    int employeeId, {
+    FaceVariant variant = FaceVariant.normal,
+  }) =>
+      _client.getImage('/employees/$employeeId/face',
+          query: {'variant': variant.wire});
+
+  /// The same image for a widget that fetches its own bytes. Pass
+  /// [ApiClient.imageHeaders] with it -- the token is not accepted in the URL.
+  Uri faceImageUrl(
+    int employeeId, {
+    FaceVariant variant = FaceVariant.normal,
+  }) =>
+      _client.imageUrl('/employees/$employeeId/face', {'variant': variant.wire});
+}

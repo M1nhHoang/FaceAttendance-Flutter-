@@ -1,21 +1,17 @@
 // ignore: file_names
 import 'dart:io';
-import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
-import 'package:http/http.dart' as http;
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:intl/intl.dart';
 import 'package:geocoding/geocoding.dart';
 import 'dart:async';
-import '../globals.dart' as globals;
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:flutter/services.dart';
-import '../models/violation.dart';
-import '../widgets/violation_notification_dialog.dart';
+import '../api/api.dart';
 
 final FlutterTts flutterTts = FlutterTts();
 
@@ -23,9 +19,14 @@ List<CameraDescription>? cameras;
 
 final RouteObserver<ModalRoute> routeObserver = RouteObserver<ModalRoute>();
 
+/// The employee's own camera. Submits one frame as a check.
+///
+/// There is no direction parameter any more, so this page no longer takes a
+/// `title` saying which half of a pair it is: v1 sent the literal 'check_in' or
+/// 'check_out' in a field named `user_id` and the server switched on it. A check
+/// is now just a check.
 class IdentificationPage extends StatefulWidget {
-  const IdentificationPage({super.key, required this.title});
-  final String title;
+  const IdentificationPage({super.key});
 
   @override
   State<IdentificationPage> createState() => _IdentificationPageState();
@@ -41,7 +42,6 @@ class _IdentificationPageState extends State<IdentificationPage>
   );
 
   bool _isSending = false;
-  String _serverUrl = "";
   XFile? _lastImage;
   String _lastResult = "";
   bool _isCameraStreamActive = false;
@@ -64,7 +64,6 @@ class _IdentificationPageState extends State<IdentificationPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _serverUrl = "${globals.API_BASE_URL}/recognize";
     _initLocationOnce();
     _requestPermissions().then((_) => _initializeCamera());
 
@@ -383,7 +382,7 @@ class _IdentificationPageState extends State<IdentificationPage>
               place.locality,
               place.administrativeArea,
               place.country,
-            ].where((e) => e != null && e!.isNotEmpty).join(', ');
+            ].where((e) => e != null && e.isNotEmpty).join(', ');
           }
           if (!mounted) return;
           setState(() {
@@ -409,6 +408,11 @@ class _IdentificationPageState extends State<IdentificationPage>
     }
   }
 
+  /// Capture one frame and submit it as a check.
+  ///
+  /// No direction, no user name, no client-supplied timestamp: the server records
+  /// the instant itself, from the database clock, so a handset with a drifting
+  /// clock cannot file a check under the wrong business day.
   Future<void> _takePictureAndSend() async {
     if (_cameraController == null || !_cameraController!.value.isInitialized) {
       if (!mounted) return;
@@ -417,175 +421,96 @@ class _IdentificationPageState extends State<IdentificationPage>
     }
 
     try {
-      // chụp ảnh (takePicture có thể ném)
       final file = await _cameraController!.takePicture();
 
-      // Nếu chưa có vị trí, thử lấy lại (đợi kết quả)
+      // Location is attached when it is known and simply left out when it is
+      // not. v1 refused to send at all without a fix, which meant an employee
+      // with GPS switched off could not check in; the schema takes both
+      // coordinates or neither, so absent is a valid answer.
       if (_initialPosition == null) {
         await _initLocationOnce();
-        if (_initialPosition == null) {
-          if (!mounted) return;
-          setState(() {});
-          return;
-        }
       }
 
-      final sendTime = DateTime.now();
-
-      final request = http.MultipartRequest('POST', Uri.parse(_serverUrl));
-      request.fields['user_id'] = this.widget.title;
-      request.fields['user_name'] = globals.gUserLogin;
-      request.fields['lat'] = _initialPosition!.latitude.toString();
-      request.fields['lng'] = _initialPosition!.longitude.toString();
-      request.fields['send_time'] = sendTime.toIso8601String();
-      request.fields['location'] = _initialAddress ?? 'Unknown';
-      request.files.add(await http.MultipartFile.fromPath('image', file.path));
-
-      final streamedResponse = await request.send().timeout(
-        const Duration(seconds: 10),
-        onTimeout: () {
-          throw TimeoutException('⏰ Request gửi ảnh bị timeout sau 10 giây');
-        },
+      final outcome = await Api.attendance.mobileCheck(
+        filePath: file.path,
+        latitude: _initialPosition?.latitude,
+        longitude: _initialPosition?.longitude,
       );
 
-      final respStr = await streamedResponse.stream.bytesToString();
+      if (!mounted) return;
 
+      if (outcome.recorded) {
+        final time = outcome.loggedAt == null
+            ? ''
+            : DateFormat('HH:mm:ss').format(outcome.loggedAt!);
+        final where = _initialAddress ?? 'Không rõ vị trí';
+        final confidence = outcome.confidence == null
+            ? ''
+            : '\n✅ Độ khớp: '
+                '${(outcome.confidence! * 100).toStringAsFixed(1)}%';
 
-      if (streamedResponse.statusCode == 200) {
-                final data = jsonDecode(respStr);
-        final code = data['code'] ?? 0; // Thêm kiểm tra code
-        final results = data['results'];
-        final serverReceiveTimeStr = data['receive_time'];
-        final serverReceiveTime = serverReceiveTimeStr != null
-            ? DateTime.tryParse(serverReceiveTimeStr)
-            : null;
-        final location = _initialAddress ?? 'Không xác định';
+        setState(() {
+          _lastImage = file;
+          _lastResult = '✔️ Đã chấm công $time$confidence\n📍 $where';
+          _showOverlay = true;
+        });
 
-        // Check for violation in response
-        if (data['violation'] != null) {
-          try {
-            final violation = Violation.fromJson(data['violation']);
-            if (mounted) {
-              showDialog(
-                context: context,
-                builder: (_) => ViolationNotificationDialog(
-                  title: violation.isViolation ? 'Attendance Violation' : 'Quota Used',
-                  message: violation.notificationMessage ?? 'You have an attendance record.',
-                  violation: violation,
-                ),
-              );
-            }
-          } catch (e) {
-            if (kDebugMode) print("Error parsing violation: $e");
-          }
-        }
-
-        if (results == null || results.isEmpty) {
-          if (!mounted) return;
-          setState(() {});
-          if (kDebugMode) print("No face recognized by server");
-          return;
-        }
-
-        // Lọc những kết quả hợp lệ
-        final validResults = results.where((r) => r['check'] == true).toList();
-
-        if (validResults.isEmpty) {
-          if (kDebugMode)
-            print("All users just checked recently → do not show overlay");
-          return; // Không hiển thị gì nếu tất cả vừa check
-        }
-        String info = "";
-
-        // 🔹 Nếu code = 2 → khuôn mặt không đúng user
-        if (code == 2) {
-          if (!mounted) return;
-          showDialog(
-            context: context,
-            builder: (_) => AlertDialog(
-              title: const Text("Not support"),
-              content: const Text("Face does not match your account."),
-              actions: [
-                TextButton(
-                  onPressed: () {
-                    Navigator.pop(context); // đóng dialog
-                    Navigator.pop(context, true); // quay lại màn hình trước
-                  },
-                  child: const Text("OK"),
-                ),
-              ],
-            ),
-          );
-          if (kDebugMode) {
-            print(
-              "⚠️ Server returned code 2: Face does not match current user.",
-            );
-          }
-          return; // Dừng xử lý tại đây
-        }
-
-        if (results != null && results.isNotEmpty) {
-          String newPersonName = "";
-
-          for (var result in results) {
-            final name = result['name'];
-            final confidenceRaw = result['match_confidence'];
-            final double? confidence = (confidenceRaw is num)
-                ? confidenceRaw.toDouble()
-                : double.tryParse("$confidenceRaw");
-
-            info += "👤 Name: $name\n✅ Accuracy: ${confidence ?? '-'}%\n";
-            newPersonName = name;
-            if (newPersonName != "Unknown") {
-              await _sayHello(newPersonName);
-              if (!mounted) return;
-              setState(() {});
-              Future.delayed(const Duration(seconds: 1), () {
-                if (mounted) {
-                  Navigator.pop(context, true);
-                }
-              });
-            }
-          }
-
-          final DateFormat timeFormat = DateFormat('HH:mm:ss');
-          info +=
-              "⏱ Check in: ${serverReceiveTime != null ? timeFormat.format(serverReceiveTime.toLocal()) : 'None'}";
-          info += "\n📍 Position: $location";
-
-          if (!mounted) return;
-          setState(() {
-            _lastImage = file;
-            _lastResult = info;
-            _showOverlay = true;
-          });
-
-          // Ẩn overlay sau 2 giây
-          Future.delayed(const Duration(seconds: 1), () {
-            if (mounted) {
-              setState(() {
-                _showOverlay = false;
-              });
-            }
-          });
-
-          if (kDebugMode) {
-            print("Recognition successful: $info");
-          }
-        } else {
-          if (!mounted) return;
-          setState(() {});
-          if (kDebugMode) {
-            print("No face recognized by server");
-          }
-        }
-      } else {
+        await _sayHello(Session.instance.employee?.displayName ?? 'bạn');
         if (!mounted) return;
-        setState(() {});
-        if (kDebugMode) {
-          print("Server error: ${streamedResponse.statusCode}");
-        }
+        Future.delayed(const Duration(seconds: 1), () {
+          if (mounted) Navigator.pop(context, true);
+        });
+        return;
       }
+
+      // Recorded == false is not a failure: the database absorbed a second check
+      // inside the debounce window. Saying so is reassurance, not an error.
+      setState(() {
+        _lastImage = file;
+        _lastResult = 'ℹ️ ${outcome.reason ?? 'Vừa chấm công xong'}';
+        _showOverlay = true;
+      });
+      Future.delayed(const Duration(milliseconds: 1500), () {
+        if (mounted) Navigator.pop(context, true);
+      });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+
+      if (error.isForbidden) {
+        // The signed-in identity is authoritative and the face has to agree with
+        // it. v1 compared the recognised name against a client-supplied string.
+        showDialog(
+          context: context,
+          builder: (_) => AlertDialog(
+            title: const Text('Không khớp'),
+            content: const Text(
+              'Khuôn mặt không khớp với tài khoản đang đăng nhập.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(context);
+                  Navigator.pop(context, false);
+                },
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+
+      // 422 means the frame could not be used -- no face, or nobody recognised.
+      // Normal at a camera: keep scanning instead of treating it as an error.
+      setState(() {
+        _lastResult = error.isUnprocessable
+            ? 'Chưa nhận diện được, thử lại'
+            : error.message;
+        _showOverlay = true;
+      });
+      Future.delayed(const Duration(milliseconds: 1200), () {
+        if (mounted) setState(() => _showOverlay = false);
+      });
     } on PlatformException catch (e) {
       if (!mounted) return;
       setState(() {});

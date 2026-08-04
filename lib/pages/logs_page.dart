@@ -1,387 +1,574 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'employee_list_page.dart';
-import 'package:http/http.dart' as http;
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import '../globals.dart' as globals;
-import '../models/models.dart';
-import '../services/services.dart';
+
+import '../api/api.dart';
 import '../widgets/widgets.dart';
 import 'checkin_page.dart';
-import 'package:flutter/services.dart';
 import 'config_time_page.dart';
+import 'employee_list_page.dart';
 
+/// History.
+///
+/// Split along the line the schema draws, which v1's four tabs could not express:
+///
+/// * **A day** reads `time_logs` and shows FACTS -- the checks themselves, with
+///   their evidence photos. It works for today, for which no verdict can exist,
+///   and for any past day, which is how HR reaches the evidence behind a violation
+///   it is being asked to excuse.
+/// * **A month** reads `timesheets` and shows VERDICTS, for closed days only.
+///
+/// The old Check-in / Check-out tabs are gone with the direction field: a check
+/// has no side any more, so filtering by one is not a question the data answers.
 class LogsPage extends StatefulWidget {
-  final Future<void> Function()? onBeforeExport;
-  final Future<void> Function()? onAfterExport;
-
-  const LogsPage({super.key, this.onBeforeExport, this.onAfterExport});
+  const LogsPage({super.key});
 
   @override
   State<LogsPage> createState() => _LogsPageState();
 }
 
 class _LogsPageState extends State<LogsPage> {
-  List<dynamic> logs = [];
-  List<dynamic> filteredLogs = [];
-  List<Violation> violations = [];
-  List<Violation> filteredViolations = [];
-  Timer? refreshTimer;
-  bool isLoading = true;
-  bool isLoadingViolations = false;
-  bool isExportingPDF = false;
-  String errorMessage = '';
-  String filterMode = 'date';
-  String selectedDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
-  String selectedMonth = DateFormat('yyyy-MM').format(DateTime.now());
-  String searchName = '';
-  String _urllogs = "";
-  int _currentIndex = 1;
-  String _violationTypeFilter = 'late'; // Default to late violations
+  static const _pageSize = 50;
 
-  int currentPage = 1;
-  int totalPages = 1;
-  int limit = 10;
-  
-  int violationPage = 1;
-  int violationTotalPages = 1;
-  
-  // Track current view: 'checkin', 'checkout', 'all', 'violations'
-  String _selectedLogType = 'all';
+  int _tab = 0; // 0 = history, 1 = violations
+  String _filterMode = 'month'; // 'date' = facts, 'month' = verdicts
+  DateTime _selectedDate = DateTime.now();
+  DateTime _selectedMonth = DateTime.now();
+
+  /// HR and above may read the whole roster; an ordinary employee may not, and
+  /// asking would be a 403 rather than an empty list.
+  bool _scopeAll = false;
+
+  /// Which person the day view is about. Timesheets can span the roster but
+  /// `/checks` is per employee -- it refuses `all` -- so a day needs someone.
+  int? _focusEmployeeId;
+
+  String _searchName = '';
+
+  List<TimesheetDay> _days = [];
+  DaySummary? _day;
+  List<TimesheetDay> _violations = [];
+  AllowanceUsage? _allowance;
+  ViolationKind? _violationKind;
+
+  /// id -> name. Timesheet rows carry `employee_id` and no name, so a roster view
+  /// resolves them once here instead of expecting the server to repeat a name on
+  /// every row of every month.
+  Map<int, String> _roster = {};
+
+  int _offset = 0;
+  int _total = 0;
+  bool _isLoading = true;
+  String _errorMessage = '';
+  int _currentIndex = 1;
+
+  bool get _canSeeEveryone => Session.instance.role.canSeeEveryone;
+  bool get _canManage => Session.instance.role.canManage;
+
+  EmployeeScope get _scope {
+    if (_scopeAll && _canSeeEveryone) return EmployeeScope.everyone;
+    final focus = _focusEmployeeId;
+    if (focus != null && focus != Session.instance.employeeId) {
+      return EmployeeScope.of(focus);
+    }
+    return EmployeeScope.me;
+  }
 
   @override
   void initState() {
     super.initState();
-    _buildUrl();
-    fetchLogs();
+    _focusEmployeeId = Session.instance.employeeId;
+    _loadRoster();
+    _reload();
   }
 
-  void _buildUrl() {
-    String queryParam = filterMode == 'month'
-        ? 'month=$selectedMonth'
-        : 'date=$selectedDate';
-    _urllogs =
-        "${globals.API_BASE_URL}/logs?$queryParam&user=${globals.gUserLogin}&page=$currentPage&limit=$limit";
-  }
-
-  @override
-  void dispose() {
-    refreshTimer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> fetchViolations({bool auto = false}) async {
-    if (!auto && mounted) {
-      setState(() {
-        isLoadingViolations = true;
-        errorMessage = '';
-      });
-    }
-
+  Future<void> _loadRoster() async {
+    if (!_canSeeEveryone) return;
     try {
-      DateTime? startDate;
-      DateTime? endDate;
-      
-      if (filterMode == 'month') {
-        final month = DateTime.parse('$selectedMonth-01');
-        startDate = DateTime(month.year, month.month, 1);
-        endDate = DateTime(month.year, month.month + 1, 0);
-      } else {
-        startDate = DateTime.parse(selectedDate);
-        endDate = startDate;
-      }
-
-      final result = globals.gUserLogin == "hradmin" || globals.gUserLogin == "hradmin1"
-          ? await ViolationService.getAllViolations(
-              startDate: startDate,
-              endDate: endDate,
-              violationType: _violationTypeFilter,
-              userName: searchName.isNotEmpty ? searchName : null,
-              page: violationPage,
-              limit: limit,
-            )
-          : await ViolationService.getMyViolations(
-              startDate: startDate,
-              endDate: endDate,
-              violationType: _violationTypeFilter,
-              page: violationPage,
-              limit: limit,
-            );
-
-      if (result['success']) {
-        if (!mounted) return;
-        setState(() {
-          violations = result['violations'];
-          violationPage = result['page'] ?? 1;
-          violationTotalPages = result['total_pages'] ?? 1;
-          filteredViolations = violations;
-          isLoadingViolations = false;
-        });
-      } else {
-        if (!mounted) return;
-        setState(() {
-          errorMessage = result['message'] ?? 'Failed to load violations';
-          isLoadingViolations = false;
-        });
-      }
-    } catch (e) {
+      final page = await Api.employees.list(limit: 500);
       if (!mounted) return;
       setState(() {
-        errorMessage = 'Error loading violations: $e';
-        isLoadingViolations = false;
+        _roster = {for (final e in page.items) e.id: e.displayName};
+      });
+    } on ApiException {
+      // A missing roster costs names on the rows, not the rows themselves.
+    }
+  }
+
+  String _nameOf(int employeeId) =>
+      _roster[employeeId] ??
+      (employeeId == Session.instance.employeeId
+          ? Session.instance.employee?.displayName ?? 'Tôi'
+          : 'NV #$employeeId');
+
+  Future<void> _reload() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = '';
+    });
+
+    try {
+      if (_tab == 1) {
+        await _loadViolations();
+      } else if (_filterMode == 'date') {
+        await _loadDay();
+      } else {
+        await _loadMonth();
+      }
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = error.message;
+        _isLoading = false;
       });
     }
   }
 
-  Widget _buildViolationsView() {
-    if (isLoadingViolations) {
-      return const Center(child: CircularProgressIndicator());
+  Future<void> _loadDay() async {
+    final employeeId = _focusEmployeeId ?? Session.instance.employeeId;
+    if (employeeId == null) {
+      // No signed-in id and nobody picked: there is no day to ask about. Saying
+      // so beats dereferencing a null and crashing the screen.
+      setState(() => _day = null);
+      throw const ApiException('Chọn một nhân viên để xem theo ngày');
     }
+    final day = await Api.attendance.checks(
+      // Never `everyone` here: the route answers 400 for it, deliberately.
+      scope: EmployeeScope.of(employeeId),
+      workDate: _selectedDate,
+    );
+    if (!mounted) return;
+    setState(() => _day = day);
+  }
 
-    if (errorMessage.isNotEmpty) {
-      return Center(
-        child: Text(
-          errorMessage,
-          style: const TextStyle(color: Colors.red),
-        ),
+  Future<void> _loadMonth() async {
+    final page = await Api.timesheets.list(
+      scope: _scope,
+      month: _selectedMonth,
+      limit: _pageSize,
+      offset: _offset,
+    );
+    if (!mounted) return;
+    setState(() {
+      _days = page.items;
+      _total = page.total;
+    });
+  }
+
+  Future<void> _loadViolations() async {
+    final results = await Future.wait([
+      Api.timesheets.violations(
+        scope: _scope,
+        kind: _violationKind,
+        month: _selectedMonth,
+      ),
+      // Allowances are per employee, so this is only meaningful for one person.
+      if (!_scope.isEveryone)
+        Api.timesheets.allowances(scope: _scope, month: _selectedMonth),
+    ]);
+
+    if (!mounted) return;
+    setState(() {
+      _violations = results[0] as List<TimesheetDay>;
+      _allowance = results.length > 1 ? results[1] as AllowanceUsage : null;
+    });
+  }
+
+  List<TimesheetDay> _applySearch(List<TimesheetDay> rows) {
+    if (_searchName.isEmpty) return rows;
+    final needle = _searchName.toLowerCase();
+    return rows
+        .where((row) => _nameOf(row.employeeId).toLowerCase().contains(needle))
+        .toList();
+  }
+
+  // ------------------------------------------------------------------ actions
+
+  /// Record a check the system never saw. HR or admin.
+  ///
+  /// This is what replaced automatic check-out: rather than inventing a departure
+  /// nobody observed, a person decides and the decision is stamped with their
+  /// name. The day is re-closed immediately, however old it is.
+  Future<void> _addManualCheck() async {
+    final employeeId = _focusEmployeeId;
+    if (employeeId == null) return;
+
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.now(),
+      helpText: 'Giờ của lượt chấm',
+    );
+    if (time == null || !mounted) return;
+
+    final note = await _askText('Lý do bổ sung lượt chấm', 'VD: quên chấm ra');
+    if (note == null || !mounted) return;
+
+    final moment = DateTime(
+      _selectedDate.year,
+      _selectedDate.month,
+      _selectedDate.day,
+      time.hour,
+      time.minute,
+    );
+
+    try {
+      final outcome = await Api.attendance.manualCheck(
+        employeeId: employeeId,
+        loggedAt: moment,
+        note: note.isEmpty ? null : note,
       );
+      if (!mounted) return;
+      _toast(
+        outcome.recorded
+            ? 'Đã ghi lượt chấm${outcome.reclosed == null ? '' : ' và chốt lại ngày ${DateFormat('dd/MM').format(outcome.reclosed!)}'}'
+            : outcome.reason ?? 'Không ghi được',
+        outcome.recorded,
+      );
+      await _reload();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      // 403 here is separation of duty: HR may not file its own attendance.
+      _toast(error.message, false);
     }
+  }
 
-    return Column(
-      children: [
-        // Date/Month selector and filter row
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4),
-          child: Column(
-            children: [
-              // Date/Month selector
-              Row(
-                children: [
-                  DropdownButton<String>(
-                    value: filterMode,
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'date',
-                        child: SizedBox(
-                          width: 80,
-                          child: Text('📅 Ngày', style: TextStyle(fontSize: 12)),
-                        ),
-                      ),
-                      DropdownMenuItem(
-                        value: 'month',
-                        child: SizedBox(
-                          width: 80,
-                          child: Text('🗓️ Tháng', style: TextStyle(fontSize: 12)),
-                        ),
-                      ),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) {
-                        setState(() => filterMode = value);
-                        violationPage = 1;
-                        fetchViolations();
-                      }
-                    },
-                    isDense: true,
-                    iconSize: 12,
-                    style: const TextStyle(fontSize: 12, color: Colors.black),
-                  ),
-                  const SizedBox(width: 10),
-                  if (filterMode == 'date')
-                    TextButton.icon(
-                      onPressed: pickDate,
-                      icon: const Icon(Icons.calendar_today, size: 14),
-                      label: Text(selectedDate, style: const TextStyle(fontSize: 13)),
-                      style: TextButton.styleFrom(
-                        foregroundColor: Colors.black87,
-                        backgroundColor: Colors.transparent,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      ),
-                    ),
-                  if (filterMode == 'month')
-                    TextButton.icon(
-                      onPressed: pickMonth,
-                      icon: const Icon(Icons.calendar_month, size: 18),
-                      label: Text(selectedMonth, style: const TextStyle(fontSize: 13)),
-                      style: TextButton.styleFrom(
-                        foregroundColor: Colors.black87,
-                        backgroundColor: Colors.transparent,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      ),
-                    ),
-                  const Spacer(),
-                  // Admin: search by name
-                  if (globals.gUserLogin == "hradmin" || globals.gUserLogin == "hradmin1")
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        onChanged: (value) {
-                          setState(() {
-                            searchName = value;
-                            violationPage = 1;
-                          });
-                          fetchViolations();
-                        },
-                        style: const TextStyle(fontSize: 13, color: Colors.black, fontWeight: FontWeight.w500),
-                        decoration: const InputDecoration(
-                          labelText: '🔍Search by name',
-                          labelStyle: TextStyle(fontSize: 12, color: Colors.grey),
-                          border: OutlineInputBorder(borderSide: BorderSide.none),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                          floatingLabelBehavior: FloatingLabelBehavior.never,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              // Violation type filter
-              Row(
-                children: [
-                  Expanded(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.grey.shade300),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: _violationTypeFilter,
-                          isExpanded: true,
-                          items: const [
-                            DropdownMenuItem(value: 'late', child: Text('Đi trễ')),
-                            DropdownMenuItem(value: 'early_leave', child: Text('Về sớm')),
-                            DropdownMenuItem(value: 'no_checkout', child: Text('Auto Checkout')),
-                          ],
-                          onChanged: (value) {
-                            setState(() {
-                              _violationTypeFilter = value ?? 'late';
-                              violationPage = 1;
-                            });
-                            fetchViolations();
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+  /// Forgive a day, or withdraw the forgiveness. HR or admin, never your own day.
+  Future<void> _toggleExcuse(TimesheetDay day) async {
+    try {
+      if (day.isExcused) {
+        await Api.timesheets.unexcuse(
+          employeeId: day.employeeId,
+          workDate: day.workDate,
+        );
+        if (!mounted) return;
+        _toast('Đã bỏ miễn trừ', true);
+      } else {
+        final reason = await _askText('Lý do miễn trừ', 'VD: đi công tác');
+        if (reason == null || reason.isEmpty || !mounted) return;
+        await Api.timesheets.excuse(
+          employeeId: day.employeeId,
+          workDate: day.workDate,
+          reason: reason,
+        );
+        if (!mounted) return;
+        // The allowance this day consumed is released and every later day in the
+        // month is re-judged on the next read, so a plain reload is enough.
+        _toast('Đã miễn trừ', true);
+      }
+      await _reload();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      _toast(error.message, false);
+    }
+  }
+
+  /// Close a day by hand, or catch up everything that was missed. HR or admin.
+  Future<void> _closeDays({required bool catchUp}) async {
+    try {
+      if (catchUp) {
+        final results = await Api.timesheets.catchUp();
+        if (!mounted) return;
+        final closed = results.fold<int>(0, (sum, r) => sum + r.closed);
+        _toast('Đã chốt $closed bản ghi trên ${results.length} ngày', true);
+      } else {
+        final result = await Api.timesheets.close(workDate: _selectedDate);
+        if (!mounted) return;
+        _toast(
+          'Ngày ${DateFormat('dd/MM').format(result.workDate)}: '
+          'chốt ${result.closed}, bỏ qua ${result.skipped}',
+          true,
+        );
+      }
+      await _reload();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      _toast(error.message, false);
+    }
+  }
+
+  Future<String?> _askText(String title, String hint) {
+    final controller = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(hintText: hint),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Huỷ'),
           ),
-        ),
-        
-        // Violations list
-        Expanded(
-          child: filteredViolations.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24.0),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.info_outline,
-                          size: 64,
-                          color: Colors.grey.shade400,
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'Không tìm thấy vi phạm',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 16,
-                            color: Colors.grey.shade600,
-                          ),
-                        ),
-                        if (globals.gUserLogin == "hradmin" || globals.gUserLogin == "hradmin1")
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8.0),
-                            child: Text(
-                              'Đang hiển thị tất cả vi phạm.\nNhập tên nhân viên để lọc theo người cụ thể.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: Colors.grey.shade500,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                )
-              : ListView.builder(
-                  itemCount: filteredViolations.length,
-                  itemBuilder: (context, index) => _buildViolationCard(filteredViolations[index]),
-                ),
-        ),
-        
-        // Pagination
-        if (violationTotalPages > 1) _buildViolationPagination(),
-      ],
+          TextButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _buildViolationCard(Violation violation) {
+  void _toast(String message, bool good) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: good ? Colors.green : Colors.red,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  // --------------------------------------------------------------------- views
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2023),
+      lastDate: DateTime.now(),
+    );
+    if (picked == null) return;
+    setState(() {
+      _selectedDate = picked;
+      _offset = 0;
+    });
+    await _reload();
+  }
+
+  Future<void> _pickMonth() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedMonth,
+      firstDate: DateTime(2023),
+      lastDate: DateTime.now(),
+      helpText: 'Chọn tháng',
+    );
+    if (picked == null) return;
+    setState(() {
+      _selectedMonth = picked;
+      _offset = 0;
+    });
+    await _reload();
+  }
+
+  Widget _buildFilterBar() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              if (_tab == 0)
+                DropdownButton<String>(
+                  value: _filterMode,
+                  isDense: true,
+                  style: const TextStyle(fontSize: 12, color: Colors.black),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'month',
+                      child: Text('🗓️ Theo tháng', style: TextStyle(fontSize: 12)),
+                    ),
+                    DropdownMenuItem(
+                      value: 'date',
+                      child: Text('📅 Theo ngày', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() {
+                      _filterMode = value;
+                      _offset = 0;
+                    });
+                    _reload();
+                  },
+                ),
+              const SizedBox(width: 8),
+              if (_tab == 0 && _filterMode == 'date')
+                TextButton.icon(
+                  onPressed: _pickDate,
+                  icon: const Icon(Icons.calendar_today, size: 14),
+                  label: Text(
+                    DateFormat('dd/MM/yyyy').format(_selectedDate),
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                )
+              else
+                TextButton.icon(
+                  onPressed: _pickMonth,
+                  icon: const Icon(Icons.calendar_month, size: 16),
+                  label: Text(
+                    DateFormat('MM/yyyy').format(_selectedMonth),
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+              const Spacer(),
+              if (_canSeeEveryone && !(_tab == 0 && _filterMode == 'date'))
+                Row(
+                  children: [
+                    const Text('Cả công ty', style: TextStyle(fontSize: 12)),
+                    Switch(
+                      value: _scopeAll,
+                      onChanged: (value) {
+                        setState(() {
+                          _scopeAll = value;
+                          _offset = 0;
+                        });
+                        _reload();
+                      },
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          // Whose day. `/checks` is per employee, so this is a choice and not a
+          // filter that can be left off.
+          if (_canSeeEveryone && _tab == 0 && _filterMode == 'date')
+            DropdownButton<int>(
+              value: _focusEmployeeId,
+              isExpanded: true,
+              hint: const Text('Chọn nhân viên'),
+              items: [
+                for (final entry in _roster.entries)
+                  DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+              ],
+              onChanged: (value) {
+                setState(() => _focusEmployeeId = value);
+                _reload();
+              },
+            ),
+          if (_scopeAll && _canSeeEveryone)
+            TextField(
+              onChanged: (value) => setState(() => _searchName = value),
+              style: const TextStyle(fontSize: 13),
+              decoration: const InputDecoration(
+                labelText: '🔍 Tìm theo tên',
+                labelStyle: TextStyle(fontSize: 12, color: Colors.grey),
+                isDense: true,
+                border: OutlineInputBorder(borderSide: BorderSide.none),
+              ),
+            ),
+          if (_tab == 1)
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButton<ViolationKind?>(
+                    value: _violationKind,
+                    isExpanded: true,
+                    items: const [
+                      DropdownMenuItem(value: null, child: Text('Tất cả vi phạm')),
+                      DropdownMenuItem(
+                        value: ViolationKind.late,
+                        child: Text('Đi muộn'),
+                      ),
+                      DropdownMenuItem(
+                        value: ViolationKind.early,
+                        child: Text('Về sớm'),
+                      ),
+                      DropdownMenuItem(
+                        value: ViolationKind.missing,
+                        child: Text('Thiếu lượt chấm / vắng'),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      setState(() => _violationKind = value);
+                      _reload();
+                    },
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// One closed day: the facts, then the verdict on each axis.
+  Widget _buildDayCard(TimesheetDay day) {
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.grey.shade300, width: 1),
-        ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: Colors.grey.shade300),
+      ),
+      child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                ViolationBadge(violation: violation),
-                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    violation.userName ?? 'Unknown',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    DateFormat('EEE dd/MM/yyyy').format(day.workDate),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
+                if (_scopeAll)
+                  Text(
+                    _nameOf(day.employeeId),
+                    style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+                  ),
+                if (_canManage && day.employeeId != Session.instance.employeeId)
+                  PopupMenuButton<String>(
+                    onSelected: (value) {
+                      if (value == 'excuse') _toggleExcuse(day);
+                    },
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        value: 'excuse',
+                        child: Text(
+                          day.isExcused ? 'Bỏ miễn trừ' : 'Miễn trừ ngày này',
+                        ),
+                      ),
+                    ],
+                    child: const Icon(Icons.more_vert, size: 20),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const Icon(Icons.login, size: 14, color: Colors.green),
+                const SizedBox(width: 4),
+                Text(_hm(day.firstCheck)),
+                const SizedBox(width: 16),
+                const Icon(Icons.logout, size: 14, color: Colors.red),
+                const SizedBox(width: 4),
+                Text(_hm(day.lastCheck)),
+                const Spacer(),
+                // Rendered as unknown when the departure was never recorded, not
+                // as 00:00 -- the null is the information.
                 Text(
-                  violation.violationDate.toString().split(' ')[0],
+                  'Tổng ${formatMinutes(day.workedMinutes)}',
                   style: TextStyle(
-                    fontSize: 13,
-                    color: Colors.grey.shade600,
+                    fontWeight: FontWeight.w600,
+                    color: day.workedMinutesKnown
+                        ? Colors.black87
+                        : Colors.deepOrange,
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 8),
-            Text(
-              violation.notificationMessage ?? 
-                (violation.violationType == 'missing_checkout' 
-                  ? 'Tự động checkout' 
-                  : '${violation.violationType}: ${violation.deviationMinutes} minutes'),
-              style: TextStyle(
-                fontSize: 14,
-                color: Colors.grey.shade700,
+            PenaltyBadges(day: day),
+            if (day.excuseReason != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Miễn trừ: ${day.excuseReason}',
+                style: TextStyle(fontSize: 12, color: Colors.blue.shade700),
               ),
-            ),
-            if (violation.violationType != 'missing_checkout' && violation.deviationMinutes > 0) ...[
+            ],
+            if (day.sourceMismatch) ...[
               const SizedBox(height: 4),
               Text(
-                'Deviation: ${violation.deviationMinutes} minutes',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Colors.grey.shade600,
-                ),
+                'Vào ${day.firstSource?.label} · Ra ${day.lastSource?.label}',
+                style: TextStyle(fontSize: 12, color: Colors.orange.shade800),
               ),
             ],
           ],
@@ -390,529 +577,207 @@ class _LogsPageState extends State<LogsPage> {
     );
   }
 
-  Widget _buildViolationPagination() {
-    List<Widget> pages = [];
-
-    void addPageButton(int page) {
-      pages.add(
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3),
-          child: ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: page == violationPage
-                  ? Colors.blue
-                  : Colors.grey.shade300,
-              foregroundColor: page == violationPage
-                  ? Colors.white
-                  : Colors.black,
-              minimumSize: const Size(36, 36),
-              padding: EdgeInsets.zero,
-            ),
-            onPressed: page == violationPage
-                ? null
-                : () {
-                    setState(() => violationPage = page);
-                    fetchViolations();
-                  },
-            child: Text("$page", style: const TextStyle(fontSize: 14)),
-          ),
-        ),
-      );
-    }
-
-    pages.add(
-      IconButton(
-        icon: const Icon(Icons.arrow_back_ios, size: 16),
-        onPressed: violationPage > 1
-            ? () {
-                setState(() => violationPage--);
-                fetchViolations();
-              }
-            : null,
-      ),
-    );
-
-    if (violationTotalPages <= 7) {
-      for (int i = 1; i <= violationTotalPages; i++) addPageButton(i);
-    } else {
-      addPageButton(1);
-      if (violationPage > 3) {
-        pages.add(const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 4),
-          child: Text('...', style: TextStyle(fontSize: 16)),
-        ));
-      }
-      int start = (violationPage - 1).clamp(2, violationTotalPages - 1);
-      int end = (violationPage + 1).clamp(2, violationTotalPages - 1);
-      for (int i = start; i <= end; i++) {
-        if (i != 1 && i != violationTotalPages) addPageButton(i);
-      }
-      if (violationPage < violationTotalPages - 2) {
-        pages.add(const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 4),
-          child: Text('...', style: TextStyle(fontSize: 16)),
-        ));
-      }
-      if (violationTotalPages > 1) addPageButton(violationTotalPages);
-    }
-
-    pages.add(
-      IconButton(
-        icon: const Icon(Icons.arrow_forward_ios, size: 16),
-        onPressed: violationPage < violationTotalPages
-            ? () {
-                setState(() => violationPage++);
-                fetchViolations();
-              }
-            : null,
-      ),
-    );
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: pages,
-      ),
-    );
-  }
-
-  Future<void> fetchLogs({bool auto = false}) async {
-    if (!auto && mounted) {
-      setState(() {
-        isLoading = true;
-        errorMessage = '';
-      });
-    }
-
-    _buildUrl();
-
-    try {
-      final response = await http
-          .get(Uri.parse(_urllogs))
-          .timeout(const Duration(seconds: 15));
-
-      if (response.statusCode == 200) {
-        final jsonResponse = jsonDecode(response.body);
-        final List<dynamic> newLogs = jsonResponse['logs'] ?? [];
-
-        if (!mounted) return;
-        logs = newLogs;
-        currentPage = jsonResponse['page'] ?? 1;
-        totalPages = jsonResponse['total_pages'] ?? 1;
-        applyFilters();
-
-        if (!mounted) return;
-        setState(() {
-          isLoading = false;
-        });
-      } else {
-        if (!mounted) return;
-        setState(() {
-          errorMessage = '❌ Server returned error: ${response.statusCode}';
-          isLoading = false;
-        });
-      }
-    } on TimeoutException {
-      if (!mounted) return;
-      setState(() {
-        errorMessage = '⚠️ Connection timed out. Please try again.';
-        isLoading = false;
-      });
-    } on SocketException {
-      if (!mounted) return;
-      setState(() {
-        errorMessage =
-            '⚠️ Network connection lost. Please check your Wi-Fi or server.';
-        isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        errorMessage = '❌ Unknown error: $e';
-        isLoading = false;
-      });
-    }
-  }
-
-  String statusMessage = '';
-  Future<void> sendReport({bool auto = false}) async {
-    if (!auto && mounted) {
-      setState(() {
-        isLoading = true;
-        errorMessage = '';
-        statusMessage = '';
-      });
-    }
-
-    final url = "${globals.API_BASE_URL}/send_email";
-    try {
-      final response = await http
-          .post(
-            Uri.parse(url),
-            headers: {"Content-Type": "application/json"},
-            body: jsonEncode({
-              "send_email": true,
-              "recipient": "nguoinhan@gmail.com",
-            }),
-          )
-          .timeout(const Duration(seconds: 5));
-
-      if (response.statusCode == 200) {
-        final json = jsonDecode(response.body);
-        if (!mounted) return;
-        setState(() {
-          statusMessage = "Trạng thái: ${json['status']}";
-          isLoading = false;
-        });
-      } else {
-        if (!mounted) return;
-        setState(() {
-          errorMessage = '❌ Server returned error: ${response.statusCode}';
-          isLoading = false;
-        });
-      }
-    } on TimeoutException {
-      if (!mounted) return;
-      setState(() {
-        errorMessage = '⚠️ Connection timed out. Please try again.';
-        isLoading = false;
-      });
-    } on SocketException {
-      if (!mounted) return;
-      setState(() {
-        errorMessage =
-            '⚠️ Network connection lost. Please check your Wi-Fi or server.';
-        isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        errorMessage = '❌ Lỗi không xác định: $e';
-        isLoading = false;
-      });
-    }
-  }
-
-  void applyFilters() {
-    filteredLogs = logs.where((log) {
-      final name = log['name'] ?? '';
-      final matchesName =
-          searchName.isEmpty ||
-          name.toLowerCase().contains(searchName.toLowerCase());
-
-      bool matchesDateOrMonth = false;
-      if (filterMode == 'date') {
-        if (log['checkin_time'] != null) {
-          matchesDateOrMonth = (log['checkin_time'] as String).startsWith(
-            selectedDate,
-          );
-        }
-      } else {
-        if (log['checkin_time'] != null) {
-          matchesDateOrMonth = (log['checkin_time'] as String).startsWith(
-            selectedMonth,
-          );
-        }
-      }
-
-      // Filter by log type
-      bool matchesLogType = true;
-      if (_selectedLogType == 'checkin') {
-        // Show only logs with check-in
-        matchesLogType = log['checkin_time'] != null;
-      } else if (_selectedLogType == 'checkout') {
-        // Show only logs with check-out
-        matchesLogType = log['checkout_time'] != null;
-      }
-      // For 'all', show everything
-
-      return matchesName && matchesDateOrMonth && matchesLogType;
-    }).toList();
-  }
-
-  String formatTime(String? timeStr) {
-    if (timeStr == null) return "—";
-    try {
-      final dt = DateTime.parse(timeStr).toLocal();
-      return DateFormat('HH:mm:ss dd/MM/yyyy').format(dt);
-    } catch (_) {
-      return timeStr;
-    }
-  }
-
-  Widget buildLogCard(Map log) {
-    Uint8List? imgIn;
-    Uint8List? imgOut;
-    try {
-      if (log['image_in_base64'] != null) {
-        imgIn = base64Decode(log['image_in_base64']);
-      }
-      if (log['image_out_base64'] != null) {
-        imgOut = base64Decode(log['image_out_base64']);
-      }
-    } catch (_) {}
-    final int ca = (log['ca'] ?? 0).toInt();
-    int totaltimeCa = (log['total_time_ca'] ?? 0) as int;
-    int totaltime = (log['total_time'] ?? 0) as int;
-    final int hours = totaltimeCa ~/ 60;
-    final int mins = totaltimeCa % 60;
-    final int hours_tt = totaltime ~/ 60;
-    final int mins_tt = totaltime % 60;
-    final String formatted =
-        '${hours.toString().padLeft(2, '0')}:${mins.toString().padLeft(2, '0')}';
-    final String formatted_tt =
-        '${hours_tt.toString().padLeft(2, '0')}:${mins_tt.toString().padLeft(2, '0')}';
-
+  /// One check. Facts only: time, source, evidence.
+  Widget _buildCheckCard(TimeCheck check, {required bool isFirst, required bool isLast}) {
     return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(30),
-          border: Border.all(color: Colors.grey.shade300, width: 1),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: Colors.grey.shade300),
+      ),
+      child: ListTile(
+        leading: check.hasPhoto
+            ? AuthImage.check(check.id, size: 48)
+            : const Icon(Icons.face, size: 44, color: Colors.grey),
+        title: Text(
+          DateFormat('HH:mm:ss').format(check.loggedAt),
+          style: const TextStyle(fontWeight: FontWeight.bold),
         ),
-        padding: const EdgeInsets.all(12),
-        child: Row(
+        subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Cột trái: ảnh vào / ra
-            Column(
-              children: [
-                Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.green, width: 3),
-                  ),
-                  child: ClipOval(
-                    child: imgIn != null
-                        ? Image.memory(
-                            imgIn,
-                            width: 40,
-                            height: 40,
-                            fit: BoxFit.cover,
-                          )
-                        : const Icon(Icons.login, size: 40, color: Colors.grey),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.red, width: 3),
-                  ),
-                  child: ClipOval(
-                    child: imgOut != null
-                        ? Image.memory(
-                            imgOut,
-                            width: 40,
-                            height: 40,
-                            fit: BoxFit.cover,
-                          )
-                        : const Icon(
-                            Icons.logout,
-                            size: 40,
-                            color: Colors.grey,
-                          ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(width: 16),
-            // Cột phải: thông tin
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    log['name'] ?? '',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text('⏰ Shift: $ca', style: const TextStyle(fontSize: 13)),
-                  Text(
-                    '⌛ Shift time: $formatted',
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                  Text(
-                    '⏱️ Total time: $formatted_tt',
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                  Text(
-                    "✅ In : ${formatTime(log['checkin_time'])}",
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                  Text(
-                    "❌ Out: ${formatTime(log['checkout_time'])}",
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                  Text(
-                    "📍 ${log['location'] ?? ''}",
-                    style: const TextStyle(color: Colors.black, fontSize: 13),
-                  ),
-                ],
+            SourceChip(check.source),
+            if (check.hasCoordinates)
+              Text(
+                '📍 ${check.latitude!.toStringAsFixed(5)}, ${check.longitude!.toStringAsFixed(5)}',
+                style: const TextStyle(fontSize: 12),
               ),
-            ),
+            if (check.matchScore != null)
+              Text(
+                'Độ khớp ${(check.matchScore! * 100).toStringAsFixed(0)}%',
+                style: const TextStyle(fontSize: 12),
+              ),
+          ],
+        ),
+        trailing: isFirst
+            ? const Text('Vào', style: TextStyle(color: Colors.green))
+            : isLast
+                ? const Text('Ra', style: TextStyle(color: Colors.red))
+                : null,
+      ),
+    );
+  }
+
+  Widget _buildAllowanceCard() {
+    final usage = _allowance;
+    if (usage == null) return const SizedBox.shrink();
+
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      color: Colors.indigo.shade50,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: [
+            _counter('Muộn đã dùng', '${usage.lateUsed}/${usage.lateTotal}',
+                usage.lateExhausted),
+            _counter('Về sớm đã dùng', '${usage.earlyUsed}/${usage.earlyTotal}',
+                usage.earlyExhausted),
+            _counter('Vi phạm', '${usage.violations}', usage.violations > 0),
           ],
         ),
       ),
     );
   }
 
-  Future<void> pickDate() async {
-    DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime.parse(selectedDate),
-      firstDate: DateTime(2023),
-      lastDate: DateTime.now(),
-    );
-    if (picked != null) {
-      setState(() => selectedDate = DateFormat('yyyy-MM-dd').format(picked));
-      currentPage = 1;
-      
-      // Reload appropriate data based on current tab
-      if (_selected[3]) {
-        // Violations tab
-        violationPage = 1;
-        fetchViolations();
-      } else {
-        // Logs tab
-        fetchLogs();
-      }
-    }
-  }
-
-  Future<void> pickMonth() async {
-    DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime.parse('$selectedMonth-01'),
-      firstDate: DateTime(2023),
-      lastDate: DateTime.now(),
-      helpText: 'Select month',
-    );
-    if (picked != null) {
-      setState(() => selectedMonth = DateFormat('yyyy-MM').format(picked));
-      currentPage = 1;
-      
-      // Reload appropriate data based on current tab
-      if (_selected[3]) {
-        // Violations tab
-        violationPage = 1;
-        fetchViolations();
-      } else {
-        // Logs tab
-        fetchLogs();
-      }
-    }
-  }
-
-  void onSearchNameChanged(String name) {
-    setState(() {
-      searchName = name;
-      applyFilters();
-    });
-  }
-
-  final List<bool> _selected = [false, false, true, false];
-
-  Widget buildPagination() {
-    List<Widget> pages = [];
-
-    void addPageButton(int page) {
-      pages.add(
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3),
-          child: ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: page == currentPage
-                  ? Colors.blue
-                  : Colors.grey.shade300,
-              foregroundColor: page == currentPage
-                  ? Colors.white
-                  : Colors.black,
-              minimumSize: const Size(36, 36),
-              padding: EdgeInsets.zero,
+  Widget _counter(String label, String value, bool warn) => Column(
+        children: [
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: warn ? Colors.red : Colors.indigo,
             ),
-            onPressed: page == currentPage
-                ? null
-                : () {
-                    setState(() => currentPage = page);
-                    fetchLogs();
-                  },
-            child: Text("$page", style: const TextStyle(fontSize: 14)),
           ),
+          Text(label, style: const TextStyle(fontSize: 11)),
+        ],
+      );
+
+  String _hm(DateTime? moment) =>
+      moment == null ? '--:--' : DateFormat('HH:mm').format(moment);
+
+  Widget _buildBody() {
+    if (_isLoading) return const Center(child: CircularProgressIndicator());
+    if (_errorMessage.isNotEmpty) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(_errorMessage, style: const TextStyle(color: Colors.red)),
+            TextButton(onPressed: _reload, child: const Text('Thử lại')),
+          ],
         ),
       );
     }
 
-    // Previous button
-    pages.add(
-      IconButton(
-        icon: const Icon(Icons.arrow_back_ios, size: 16),
-        onPressed: currentPage > 1
-            ? () {
-                setState(() => currentPage--);
-                fetchLogs();
-              }
-            : null,
-      ),
-    );
-
-    if (totalPages <= 7) {
-      for (int i = 1; i <= totalPages; i++) addPageButton(i);
-    } else {
-      // Always show first page
-      addPageButton(1);
-
-      int start = currentPage - 1;
-      int end = currentPage + 1;
-
-      if (start <= 2) start = 2;
-      if (end >= totalPages - 1) end = totalPages - 1;
-
-      if (start > 2)
-        pages.add(
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 4),
-            child: Text("...", style: TextStyle(fontSize: 14)),
+    if (_tab == 1) {
+      final rows = _applySearch(_violations);
+      return Column(
+        children: [
+          _buildFilterBar(),
+          _buildAllowanceCard(),
+          Expanded(
+            child: rows.isEmpty
+                ? const Center(child: Text('Không có vi phạm trong tháng này'))
+                : ListView.builder(
+                    itemCount: rows.length,
+                    itemBuilder: (context, i) => _buildDayCard(rows[i]),
+                  ),
           ),
-        );
-
-      for (int i = start; i <= end; i++) addPageButton(i);
-
-      if (end < totalPages - 1)
-        pages.add(
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 4),
-            child: Text("...", style: TextStyle(fontSize: 14)),
-          ),
-        );
-
-      // Always show last page
-      addPageButton(totalPages);
+        ],
+      );
     }
 
-    // Next button
-    pages.add(
-      IconButton(
-        icon: const Icon(Icons.arrow_forward_ios, size: 16),
-        onPressed: currentPage < totalPages
-            ? () {
-                setState(() => currentPage++);
-                fetchLogs();
-              }
-            : null,
-      ),
-    );
+    if (_filterMode == 'date') {
+      final day = _day;
+      final checks = day?.checks ?? const <TimeCheck>[];
+      return Column(
+        children: [
+          _buildFilterBar(),
+          if (day != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(
+                children: [
+                  Text(day.status.label,
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  const Spacer(),
+                  Text('${day.checkCount} lượt · ${formatMinutes(day.minutesSoFar)}'),
+                ],
+              ),
+            ),
+          Expanded(
+            child: checks.isEmpty
+                ? const Center(child: Text('Ngày này không có lượt chấm nào'))
+                : ListView.builder(
+                    itemCount: checks.length,
+                    itemBuilder: (context, i) => _buildCheckCard(
+                      checks[i],
+                      isFirst: i == 0,
+                      isLast: i == checks.length - 1 && checks.length > 1,
+                    ),
+                  ),
+          ),
+        ],
+      );
+    }
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: pages),
+    final rows = _applySearch(_days);
+    return Column(
+      children: [
+        _buildFilterBar(),
+        Expanded(
+          child: rows.isEmpty
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'Chưa có ngày nào được chốt trong tháng này.\n'
+                      'Một ngày chỉ có kết luận sau khi đã kết thúc.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  itemCount: rows.length,
+                  itemBuilder: (context, i) => _buildDayCard(rows[i]),
+                ),
+        ),
+        // Offset paging, matching what the server reports. There is no page
+        // number to keep in step.
+        if (_total > _pageSize)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.arrow_back_ios, size: 16),
+                  onPressed: _offset == 0
+                      ? null
+                      : () {
+                          setState(() => _offset =
+                              (_offset - _pageSize).clamp(0, _total));
+                          _reload();
+                        },
+                ),
+                Text('${_offset + 1}–${_offset + rows.length} / $_total'),
+                IconButton(
+                  icon: const Icon(Icons.arrow_forward_ios, size: 16),
+                  onPressed: _offset + _pageSize >= _total
+                      ? null
+                      : () {
+                          setState(() => _offset += _pageSize);
+                          _reload();
+                        },
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 
@@ -920,265 +785,65 @@ class _LogsPageState extends State<LogsPage> {
   Widget build(BuildContext context) {
     SystemChrome.setSystemUIOverlayStyle(
       const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent, // nền trong suốt (hoặc tím nhạt)
-        statusBarIconBrightness: Brightness.dark, // icon + chữ đen
-        statusBarBrightness: Brightness.light, // cho iOS
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
       ),
     );
+
+    final showManualCheck =
+        _canManage && _tab == 0 && _filterMode == 'date' && _focusEmployeeId != null;
+
     return Scaffold(
-      // resizeToAvoidBottomInset: false,
-      // extendBodyBehindAppBar: false,
-      appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(50),
-        child: SafeArea(
-          child: AppBar(
-            automaticallyImplyLeading: false,
-            backgroundColor: Colors.purple.shade100,
-            elevation: 0,
-            centerTitle: true,
-            systemOverlayStyle: SystemUiOverlayStyle.dark,
-            title: Container(
-              height: 40,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade300,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              padding: const EdgeInsets.all(0),
-              child: ToggleButtons(
-                borderRadius: BorderRadius.zero,
-                borderWidth: 0,
-                renderBorder: false,
-                fillColor: Colors.transparent,
-                selectedBorderColor: Colors.transparent,
-                selectedColor: Colors.white,
-                color: Colors.grey.shade700,
-                constraints: const BoxConstraints(minWidth: 70, minHeight: 40),
-                isSelected: _selected,
-                onPressed: (index) async {
-                  setState(() {
-                    for (int i = 0; i < _selected.length; i++)
-                      _selected[i] = i == index;
-                  });
-                  if (index == 0) {
-                    // Check-in tab - filter check-in logs
-                    setState(() {
-                      _selectedLogType = 'checkin';
-                    });
-                    applyFilters();
-                  } else if (index == 1) {
-                    // Check-out tab - filter check-out logs
-                    setState(() {
-                      _selectedLogType = 'checkout';
-                    });
-                    applyFilters();
-                  } else if (index == 2) {
-                    // All - show all logs
-                    setState(() {
-                      _selectedLogType = 'all';
-                    });
-                    applyFilters();
-                  } else if (index == 3) {
-                    // Violations tab
-                    fetchViolations();
-                  }
-                },
-                children: List.generate(4, (index) {
-                  final labels = ["Check-in", "Check-out", "All", "Violations"];
-                  final bool isActive = _selected[index];
-                  return AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeInOut,
-                    width: 75,
-                    height: 28,
-                    margin: const EdgeInsets.symmetric(horizontal: 2),
-                    decoration: BoxDecoration(
-                      color: isActive ? Colors.blue : Colors.transparent,
-                      borderRadius: BorderRadius.circular(isActive ? 18 : 8),
-                      border: Border.all(
-                        color: isActive ? Colors.blue : Colors.transparent,
-                        width: isActive ? 1.4 : 0,
-                      ),
-                      boxShadow: isActive
-                          ? [
-                              BoxShadow(
-                                color: Colors.blue.withOpacity(0.15),
-                                blurRadius: 6,
-                                offset: const Offset(0, 3),
-                              ),
-                            ]
-                          : null,
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      labels[index],
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: isActive ? Colors.white : Colors.grey.shade800,
-                        fontWeight: isActive
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            ),
-          ),
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        backgroundColor: Colors.purple.shade100,
+        elevation: 0,
+        centerTitle: true,
+        title: SegmentedButton<int>(
+          segments: const [
+            ButtonSegment(value: 0, label: Text('Lịch sử')),
+            ButtonSegment(value: 1, label: Text('Vi phạm')),
+          ],
+          selected: {_tab},
+          showSelectedIcon: false,
+          onSelectionChanged: (selection) {
+            setState(() {
+              _tab = selection.first;
+              _offset = 0;
+            });
+            _reload();
+          },
         ),
-      ),
-      body: SafeArea(
-        child: _selected[3]
-            ? _buildViolationsView()
-            : isLoading
-            ? const Center(child: CircularProgressIndicator())
-            : errorMessage.isNotEmpty
-            ? Center(
-                child: Text(
-                  errorMessage,
-                  style: const TextStyle(color: Colors.red),
+        actions: [
+          if (_canManage)
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert),
+              onSelected: (value) {
+                if (value == 'close') _closeDays(catchUp: false);
+                if (value == 'catchup') _closeDays(catchUp: true);
+              },
+              itemBuilder: (context) => [
+                const PopupMenuItem(
+                  value: 'close',
+                  child: Text('Chốt ngày đang chọn'),
                 ),
-              )
-            : Column(
-                children: [
-                  // Filter row
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 2,
-                      vertical: 1,
-                    ),
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            const SizedBox(width: 35),
-                            DropdownButton<String>(
-                              value: filterMode,
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'date',
-                                  child: SizedBox(
-                                    width: 80,
-                                    child: Text(
-                                      '📅 By day',
-                                      style: TextStyle(fontSize: 12),
-                                    ),
-                                  ),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'month',
-                                  child: SizedBox(
-                                    width: 80,
-                                    child: Text(
-                                      '🗓️ By month',
-                                      style: TextStyle(fontSize: 12),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              onChanged: (value) {
-                                if (value != null) {
-                                  setState(() => filterMode = value);
-                                  currentPage = 1;
-                                  fetchLogs();
-                                }
-                              },
-                              isDense: true,
-                              iconSize: 12,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: Colors.black,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            if (filterMode == 'date')
-                              TextButton.icon(
-                                onPressed: pickDate,
-                                icon: const Icon(
-                                  Icons.calendar_today,
-                                  size: 14,
-                                ),
-                                label: Text(
-                                  selectedDate,
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                                style: TextButton.styleFrom(
-                                  foregroundColor: Colors.black87,
-                                  backgroundColor: Colors.transparent,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                ),
-                              ),
-                            if (filterMode == 'month')
-                              TextButton.icon(
-                                onPressed: pickMonth,
-                                icon: const Icon(
-                                  Icons.calendar_month,
-                                  size: 18,
-                                ),
-                                label: Text(
-                                  selectedMonth,
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                                style: TextButton.styleFrom(
-                                  foregroundColor: Colors.black87,
-                                  backgroundColor: Colors.transparent,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                ),
-                              ),
-                            const SizedBox(width: 5),
-                            if (globals.gUserLogin == "hradmin")
-                              Expanded(
-                                child: TextField(
-                                  onChanged: onSearchNameChanged,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    color: Colors.black,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                  decoration: const InputDecoration(
-                                    labelText: '🔍Search by name',
-                                    labelStyle: TextStyle(
-                                      fontSize: 13,
-                                      color: Colors.grey,
-                                    ),
-                                    border: OutlineInputBorder(
-                                      borderSide: BorderSide.none,
-                                    ),
-                                    contentPadding: EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 8,
-                                    ),
-                                    floatingLabelBehavior:
-                                        FloatingLabelBehavior.never,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  // Logs list
-                  Expanded(
-                    child: filteredLogs.isEmpty
-                        ? const Center(child: Text("No logs found"))
-                        : ListView.builder(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            itemCount: filteredLogs.length,
-                            itemBuilder: (context, index) =>
-                                buildLogCard(filteredLogs[index]),
-                          ),
-                  ),
-                  // Pagination
-                  if (!isLoading && logs.isNotEmpty) buildPagination(),
-                ],
-              ),
+                const PopupMenuItem(
+                  value: 'catchup',
+                  child: Text('Chốt bù các ngày còn thiếu'),
+                ),
+              ],
+            ),
+        ],
       ),
+      body: SafeArea(child: _buildBody()),
+      floatingActionButton: showManualCheck
+          ? FloatingActionButton.extended(
+              onPressed: _addManualCheck,
+              icon: const Icon(Icons.add),
+              label: const Text('Thêm lượt chấm'),
+            )
+          : null,
       bottomNavigationBar: SafeArea(
         child: ClipRRect(
           borderRadius: const BorderRadius.only(
@@ -1193,13 +858,6 @@ class _LogsPageState extends State<LogsPage> {
                 end: Alignment.bottomCenter,
                 colors: [Colors.white, Color(0xFF7367F0), Color(0xFF74ABE2)],
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black12,
-                  blurRadius: 8,
-                  offset: Offset(0, 4),
-                ),
-              ],
             ),
             child: BottomNavigationBar(
               type: BottomNavigationBarType.fixed,
@@ -1211,21 +869,17 @@ class _LogsPageState extends State<LogsPage> {
                 if (index == 0) {
                   await Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (context) => CheckinPage()),
+                    MaterialPageRoute(builder: (_) => const CheckinPage()),
                   );
-                } else if (index == 2 &&
-                    (globals.gUserLogin == "hradmin" ||
-                        globals.gUserLogin == "hradmin1")) {
+                } else if (index == 2 && _canManage) {
                   await Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (context) => EmployeeListPage()),
+                    MaterialPageRoute(builder: (_) => const EmployeeListPage()),
                   );
-                } else if (index == 3 &&
-                    (globals.gUserLogin == "hradmin" ||
-                        globals.gUserLogin == "hradmin1")) {
+                } else if (index == 3 && _canManage) {
                   await Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (context) => ConfigTimePage()),
+                    MaterialPageRoute(builder: (_) => const ConfigTimePage()),
                   );
                 } else {
                   setState(() => _currentIndex = index);
@@ -1234,19 +888,19 @@ class _LogsPageState extends State<LogsPage> {
               items: const [
                 BottomNavigationBarItem(
                   icon: Icon(Icons.check_circle),
-                  label: "Timekeeping",
+                  label: 'Chấm công',
                 ),
                 BottomNavigationBarItem(
                   icon: Icon(Icons.history),
-                  label: "History",
+                  label: 'Lịch sử',
                 ),
                 BottomNavigationBarItem(
                   icon: Icon(Icons.admin_panel_settings),
-                  label: "HR",
+                  label: 'Nhân sự',
                 ),
                 BottomNavigationBarItem(
-                  icon: Icon(Icons.person),
-                  label: "Settings",
+                  icon: Icon(Icons.settings),
+                  label: 'Cài đặt',
                 ),
               ],
             ),

@@ -1,13 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_application_1/pages/home_page.dart';
-import 'dart:convert';
-import 'package:http/http.dart' as http;
-// import '../../pages/homepage.dart'; // HomePage
+
+import '../api/api.dart';
 import '../pages/checkin_page.dart';
 import '../pages/server_config_page.dart';
-// import 'register_page.dart'; // RegisterPage
-import 'change_password_page.dart'; // ChangePasswordPage
-import '../globals.dart' as globals; // Chứa biến gIPAddress, gUserLogin
+import '../pages/station_setup_page.dart';
 import '../main.dart'; // FCMService
 import '../config/app_config.dart';
 
@@ -43,48 +39,34 @@ class _LoginPageState extends State<LoginPage> {
     });
 
     try {
-      var response = await http.post(
-        Uri.parse('${globals.API_BASE_URL}/login'),
-        headers: {'Content-Type': 'application/json'},
-        body: json.encode({
-          'username': _usernameController.text.trim(),
-          'password': _passwordController.text.trim(),
-          'token': globals.gFcmToken, 
-        }),
+      // The token and the signed-in person are stored by the API layer; nothing
+      // here has to remember a username to send back on later calls, and nothing
+      // decides privilege from one. Everyone lands on the same screen -- what
+      // they may do is decided by employee.role, which the server also enforces.
+      await Api.auth.login(
+        loginName: _usernameController.text.trim(),
+        password: _passwordController.text.trim(),
       );
 
-      var data = json.decode(response.body);
-
-      if (data['success']) {
-        globals.gUserLogin = _usernameController.text.trim();
-        globals.gUserId = data['user_id']?.toString() ?? '';
-        if (globals.gUserLogin == "station") {
-          Navigator.pushReplacement(
-            // ignore: use_build_context_synchronously
-            context,
-            MaterialPageRoute(builder: (_) => MyHomePage(title: 'Home')),
-          );
-        } else {
-          Navigator.pushReplacement(
-            // ignore: use_build_context_synchronously
-            context,
-            MaterialPageRoute(builder: (_) => CheckinPage()),
-          );
-        }
-      } else {
-        setState(() {
-          _errorText = 'Login failed: ${data['message'] ?? ''}';
-        });
-      }
-    } catch (e) {
+      if (!mounted) return;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const CheckinPage()),
+      );
+    } on ApiException catch (error) {
       setState(() {
-        // _errorText = 'Server error: $e';
-        _errorText = 'Please check your network connection';
+        // The server's own message, which distinguishes a wrong password from a
+        // deactivated account from an unreachable host.
+        _errorText = error.isNetwork
+            ? error.message
+            : 'Đăng nhập thất bại: ${error.message}';
       });
     } finally {
-      setState(() {
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -271,22 +253,26 @@ class _LoginPageState extends State<LoginPage> {
 
                             const SizedBox(height: 20),
 
+                            // Kiosk mode replaces the v1 "Change Password" link
+                            // here. Changing your own password is not reachable
+                            // in v2: the profile route requires HR or admin, so
+                            // a reset is done for you from the employee list.
                             TextButton.icon(
                               onPressed: () {
                                 Navigator.push(
                                   context,
                                   MaterialPageRoute(
-                                    builder: (_) => ChangePasswordPage(),
+                                    builder: (_) => const StationSetupPage(),
                                   ),
                                 );
                               },
                               icon: const Icon(
-                                Icons.key,
+                                Icons.point_of_sale,
                                 color: Colors.white,
                                 size: 18,
                               ),
                               label: const Text(
-                                'Change Password',
+                                'Kiosk mode',
                                 style: TextStyle(
                                   color: Colors.white,
                                   fontSize: 14,
