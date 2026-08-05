@@ -16,4 +16,5 @@ export 'az/az_chip.dart';
 export 'az/az_field.dart';
 export 'az/az_glass.dart';
 export 'az/az_layout.dart';
+export 'group_picker.dart';
 export 'penalty_badge.dart';

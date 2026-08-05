@@ -2,9 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../api/api.dart';
 import '../config/app_config.dart';
+import '../config/server_config.dart';
 import '../login_page/login_page.dart';
 import '../widgets/widgets.dart';
 import 'config_time_page.dart';
+import 'my_password_page.dart';
+import 'profile_edit_page.dart';
+import 'server_config_page.dart';
 import 'station_setup_page.dart';
 
 /// The third tab: who you are, what you can reach, and the way out.
@@ -33,6 +37,31 @@ class _SettingsPageState extends State<SettingsPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _profile(me, role),
+          // Offered to everyone, unlike every other section here. Both routes
+          // behind these rows are the caller's own account -- `PATCH /me` and
+          // `POST /me/password` -- so there is no role to gate them on, and
+          // before they existed an ordinary employee could neither correct their
+          // own phone number nor change their own password from anywhere in the
+          // app.
+          AzSection(
+            title: 'Tài khoản',
+            padding: EdgeInsets.zero,
+            children: [
+              _row(
+                icon: Icons.badge_outlined,
+                title: 'Thông tin cá nhân',
+                subtitle: 'Họ tên, số điện thoại, email',
+                onTap: () => _editProfile(),
+              ),
+              const Divider(indent: AppSpace.lg + 36),
+              _row(
+                icon: Icons.password_outlined,
+                title: 'Đổi mật khẩu',
+                subtitle: 'Cần nhập mật khẩu hiện tại',
+                onTap: () => _changePassword(),
+              ),
+            ],
+          ),
           if (role.canManage)
             AzSection(
               title: 'Quản trị',
@@ -72,6 +101,23 @@ class _SettingsPageState extends State<SettingsPage> {
                       : 'Biến thiết bị này thành máy chấm công',
                   onTap: () async {
                     await _open(const StationSetupPage());
+                    if (mounted) setState(() {});
+                  },
+                ),
+                // Same section, same audience: this points the handset at a
+                // different server, which is an installer's decision and not an
+                // employee's. It is reachable from the sign-in screen by anyone
+                // regardless -- it has to be, or a wrongly-addressed app could
+                // never be corrected -- so this row is the convenience, not the
+                // control.
+                _row(
+                  icon: Icons.dns_outlined,
+                  title: 'Cấu hình máy chủ',
+                  subtitle: ServerConfig.instance.isOverridden
+                      ? 'Tự đặt · ${AppConfig.serverUrl}'
+                      : 'Mặc định · ${AppConfig.serverUrl}',
+                  onTap: () async {
+                    await _open(const ServerConfigPage());
                     if (mounted) setState(() {});
                   },
                 ),
@@ -171,6 +217,32 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _open(Widget page) => Navigator.of(context).push(
     MaterialPageRoute<void>(builder: (_) => page),
   );
+
+  /// Both of these confirm here rather than on the screen that did the work: a
+  /// message shown while a route is closing itself is one the reader may never
+  /// see. The profile edit also rebuilds this page, because the header above
+  /// carries the name that was just changed.
+  Future<void> _editProfile() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const ProfileEditPage()),
+    );
+    if (!mounted) return;
+    if (saved == true) {
+      setState(() {});
+      _say('Đã lưu thông tin');
+    }
+  }
+
+  Future<void> _changePassword() async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const MyPasswordPage()),
+    );
+    if (!mounted) return;
+    if (changed == true) _say('Đã đổi mật khẩu');
+  }
+
+  void _say(String message) => ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(message)));
 
   Future<void> _confirmLogout() async {
     // Signing out on a shared handset is one tap from the tab bar, and it
