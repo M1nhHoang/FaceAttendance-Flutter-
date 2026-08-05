@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../theme/app_colors.dart';
 import '../../theme/app_dimens.dart';
@@ -25,6 +26,7 @@ class AzField extends StatefulWidget {
     this.keyboardType,
     this.textInputAction,
     this.textCapitalization = TextCapitalization.none,
+    this.inputFormatters,
     this.maxLines = 1,
     this.maxLength,
     this.prefixIcon,
@@ -51,6 +53,13 @@ class AzField extends StatefulWidget {
   final TextInputType? keyboardType;
   final TextInputAction? textInputAction;
   final TextCapitalization textCapitalization;
+
+  /// Restricts what can be typed at all, rather than reporting it afterwards.
+  /// [keyboardType] only chooses which on-screen keyboard appears — it does not
+  /// stop a hardware keyboard, a paste, or an autofill from putting anything in
+  /// the box.
+  final List<TextInputFormatter>? inputFormatters;
+
   final int maxLines;
   final int? maxLength;
   final IconData? prefixIcon;
@@ -108,6 +117,7 @@ class _AzFieldState extends State<AzField> {
           keyboardType: widget.keyboardType,
           textInputAction: widget.textInputAction,
           textCapitalization: widget.textCapitalization,
+          inputFormatters: widget.inputFormatters,
           maxLines: widget.obscure ? 1 : widget.maxLines,
           maxLength: widget.maxLength,
           autofillHints: widget.autofillHints,

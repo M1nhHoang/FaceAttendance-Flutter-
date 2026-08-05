@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../api/api.dart';
 import '../config/app_config.dart';
+import '../config/server_config.dart';
 import '../login_page/login_page.dart';
 import '../widgets/widgets.dart';
 import 'config_time_page.dart';
+import 'server_config_page.dart';
 import 'station_setup_page.dart';
 
 /// The third tab: who you are, what you can reach, and the way out.
@@ -72,6 +74,23 @@ class _SettingsPageState extends State<SettingsPage> {
                       : 'Biến thiết bị này thành máy chấm công',
                   onTap: () async {
                     await _open(const StationSetupPage());
+                    if (mounted) setState(() {});
+                  },
+                ),
+                // Same section, same audience: this points the handset at a
+                // different server, which is an installer's decision and not an
+                // employee's. It is reachable from the sign-in screen by anyone
+                // regardless -- it has to be, or a wrongly-addressed app could
+                // never be corrected -- so this row is the convenience, not the
+                // control.
+                _row(
+                  icon: Icons.dns_outlined,
+                  title: 'Cấu hình máy chủ',
+                  subtitle: ServerConfig.instance.isOverridden
+                      ? 'Tự đặt · ${AppConfig.serverUrl}'
+                      : 'Mặc định · ${AppConfig.serverUrl}',
+                  onTap: () async {
+                    await _open(const ServerConfigPage());
                     if (mounted) setState(() {});
                   },
                 ),

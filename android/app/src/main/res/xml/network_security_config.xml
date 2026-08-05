@@ -6,18 +6,21 @@
   reports as an ordinary connection error - so the symptom is "the server is
   unreachable", not "the platform refused to send".
 
-  The server speaks plain HTTP, so the exemption is unavoidable today. It is
-  scoped to that one host rather than opened globally: an employee's session
-  token travels in an Authorization header, and on an open exemption any network
-  the handset joins could read it.
+  The exemption is global rather than scoped to one host, and that is a widening
+  of what was here before. The reason is the server-configuration screen: the
+  address is a device-local setting now, so the host is not knowable at build
+  time, and an exemption naming one IP would let the operator enter any other
+  address and then fail every request against it - with a message about the
+  network rather than about the setting they just changed.
+
+  What it costs: an employee's password and session token travel in plaintext to
+  whatever host is configured, readable by any network the handset joins. Scoping
+  this to a single IP never made that safe either, it only made it unsafe on one
+  route instead of all of them.
 
   This is a workaround for a missing certificate, not a decision. Put the server
-  behind TLS and this whole file should be deleted.
+  behind TLS, change the default to https:// and delete this whole file.
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
-
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">171.244.41.218</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

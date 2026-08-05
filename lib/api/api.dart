@@ -51,6 +51,7 @@
 ///   `/policies`, which are dated rather than global.
 library;
 
+import '../config/server_config.dart';
 import 'api_client.dart';
 import 'endpoints/attendance_endpoints.dart';
 import 'endpoints/auth_endpoints.dart';
@@ -98,6 +99,11 @@ class Api {
     await Future.wait([
       Session.instance.restore(),
       StationConfig.instance.restore(),
+      // Before anything else reads it: `AppConfig.serverUrl` is resolved
+      // synchronously on every request, so a request issued before this
+      // completes would go to the compiled-in default rather than to the server
+      // this installation was pointed at.
+      ServerConfig.instance.restore(),
     ]);
 
     client.onUnauthorized = () {

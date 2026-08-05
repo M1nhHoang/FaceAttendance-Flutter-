@@ -1,14 +1,20 @@
+import 'server_config.dart';
+
 /// App configuration.
 ///
-/// The server address is a build-time constant. It used to be editable from a
-/// screen in the app, with the chosen value cached in SharedPreferences and the
-/// whole app held behind a "have you configured a server yet?" gate on first
-/// launch. That is gone: the address is fixed per build, so an employee cannot
-/// point the app at the wrong host, and a fresh install opens on the login
-/// screen instead of asking for an IP and a port.
+/// The server address has two layers. [defaultServerUrl] is the build-time
+/// constant: what a fresh install talks to, so the app opens on the login screen
+/// instead of asking for an IP and a port before it can do anything. On top of it
+/// [ServerConfig] holds an optional per-installation override, entered on the
+/// "Cấu hình máy chủ" screen and stored on the device.
 ///
-/// To point a build somewhere else, change [productionServer] / [devServer]
-/// here, or pass `--dart-define=SERVER_URL=...` at build time.
+/// [serverUrl] is the one every request is built from and resolves both. Nothing
+/// outside this file should read the constants directly -- doing so would send
+/// that one request to the compiled-in host while the rest of the app follows the
+/// operator's setting.
+///
+/// To change what a build ships with, edit [productionServer] / [devServer] here,
+/// or pass `--dart-define=SERVER_URL=...` at build time.
 abstract final class AppConfig {
   /// Overrides both constants below when supplied at build time:
   /// `flutter build apk --dart-define=SERVER_URL=https://faceai.example.com`
@@ -17,11 +23,16 @@ abstract final class AppConfig {
   static const String productionServer = 'http://171.244.41.218:5000';
   static const String devServer = 'http://171.244.41.218:5000';
 
-  static String get serverUrl {
+  /// What this build was compiled to talk to, before any device-local setting.
+  /// Also what "Khôi phục mặc định" restores to.
+  static String get defaultServerUrl {
     if (_override.isNotEmpty) return _override;
     const isProduction = bool.fromEnvironment('dart.vm.product');
     return isProduction ? productionServer : devServer;
   }
+
+  /// The address in force: the device's override when set, else the default.
+  static String get serverUrl => ServerConfig.instance.serverUrl;
 
   /// API v1 base URL. The path is `/api/v1` on the v2 schema server too -- the
   /// version in the URL is the HTTP contract's, not the database schema's.

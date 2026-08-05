@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api.dart';
 import '../main.dart'; // FCMService
+import '../pages/server_config_page.dart';
 import '../pages/station_setup_page.dart';
 import '../shell/app_shell.dart';
 import '../widgets/widgets.dart';
@@ -176,6 +177,8 @@ class _LoginPageState extends State<LoginPage> {
                           _card(isTablet),
                           const SizedBox(height: AppSpace.xl),
                           _kioskLink(),
+                          const SizedBox(height: AppSpace.sm),
+                          _serverLink(),
                         ],
                       ),
                     ),
@@ -349,6 +352,31 @@ class _LoginPageState extends State<LoginPage> {
               context,
               MaterialPageRoute<void>(builder: (_) => const StationSetupPage()),
             ),
+    );
+  }
+
+  /// Changing the server has to be reachable from here, not only from Settings.
+  /// An app pointed at the wrong host fails at this screen -- so a setting kept
+  /// behind the sign-in would be locked behind the failure it exists to fix.
+  ///
+  /// setState on return: the sub-title under this link names the address in force,
+  /// and the whole point of the screen is that the address may have just changed.
+  Widget _serverLink() {
+    return AzLink(
+      label: 'Cấu hình máy chủ',
+      icon: Icons.dns_outlined,
+      color: AppColors.onBrand,
+      onPressed: _isLoading
+          ? null
+          : () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => const ServerConfigPage(),
+                ),
+              );
+              if (mounted) setState(() {});
+            },
     );
   }
 }

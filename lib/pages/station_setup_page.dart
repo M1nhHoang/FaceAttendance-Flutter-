@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../api/api.dart';
+import '../config/app_config.dart';
 import '../login_page/login_page.dart';
 import '../widgets/widgets.dart';
 import 'home_page.dart';
+import 'server_config_page.dart';
 
 /// Provision this installation as a kiosk.
 ///
@@ -145,6 +147,38 @@ class _StationSetupPageState extends State<StationSetupPage> {
             icon: Icons.point_of_sale,
             busy: _saving,
             onPressed: _save,
+          ),
+          // A kiosk never sees the sign-in screen, and that is the only other
+          // place the server address can be changed from -- so without this a
+          // unit provisioned against the wrong host has no way back except
+          // wiping its credentials to reach the login screen. That is a
+          // destructive workaround for a settings change, and it is the
+          // installation MOST likely to need it: whoever mounts a terminal on a
+          // wall is the person typing an address they were given on paper.
+          const SizedBox(height: AppSpace.xxl),
+          Text(
+            'Máy chấm công không có màn hình đăng nhập. '
+            'Địa chỉ hiện tại: ${AppConfig.serverUrl}',
+            textAlign: TextAlign.center,
+            style: AppText.scaled(AppText.meta, isTablet),
+          ),
+          const SizedBox(height: AppSpace.sm),
+          Center(
+            child: AzLink(
+              label: 'Cấu hình máy chủ',
+              icon: Icons.dns_outlined,
+              onPressed: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ServerConfigPage(),
+                  ),
+                );
+                // The line above names the address, and the screen just left is
+                // where it changes.
+                if (mounted) setState(() {});
+              },
+            ),
           ),
           // Read fresh on every build: StationConfig is a plain singleton with no
           // Listenable, so hoisting this out of build() would freeze the button

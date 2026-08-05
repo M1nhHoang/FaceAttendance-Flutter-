@@ -99,9 +99,12 @@ class MyApp extends StatelessWidget {
 /// screen -- a stored session is not trusted here, because only the server can
 /// say whether the token is still good, and it will answer 401 if it is not.
 ///
-/// There is no longer a server-configuration gate in front of this. The address
-/// is a build-time constant again -- see `AppConfig` -- so there is nothing to
-/// ask the user for before the app can start.
+/// There is no server-configuration gate in front of this. The address has a
+/// build-time default -- see `AppConfig` -- so a fresh install has a server to
+/// talk to and nothing has to be asked before the app can start. Changing it is
+/// available rather than required: the "Cấu hình máy chủ" screen is reachable
+/// from the sign-in screen, which is where an installation aimed at the wrong
+/// host discovers it is.
 class AppInitializer extends StatelessWidget {
   const AppInitializer({super.key});
 
