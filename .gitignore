@@ -96,10 +96,10 @@ coverage/
 # These files are included for team testing
 # Repository is PRIVATE - safe to include configs
 # 
-# ✅ KEPT: android/app/google-services.json
-# ✅ KEPT: android/key.properties  
-# ✅ KEPT: ios/Runner/GoogleService-Info.plist
-# ✅ KEPT: *.iml files
+# KEPT: android/app/google-services.json
+# KEPT: android/key.properties
+# KEPT: ios/Runner/GoogleService-Info.plist
+# KEPT: *.iml files
 # ============================================
 
 # Documentation - Internal only

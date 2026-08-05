@@ -1,0 +1,325 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:http/http.dart' as http;
+
+import '../config/app_config.dart';
+import 'api_exception.dart';
+import 'models/json_read.dart';
+import 'session.dart';
+import 'station_config.dart';
+
+/// One decoded successful response.
+///
+/// The v2 envelope puts the payload under `data` and the paging counters beside
+/// it -- `{"ok": true, "data": [...], "total": 42, "limit": 20, "offset": 0}` --
+/// so a client that returned only `data` would throw away the counters and every
+/// list screen would have to guess whether more rows exist. [meta] keeps them,
+/// along with `range`, `device` and `message` where those appear.
+class ApiEnvelope {
+  final Object? data;
+  final Map<String, dynamic> meta;
+  final int statusCode;
+
+  const ApiEnvelope({
+    required this.data,
+    required this.meta,
+    required this.statusCode,
+  });
+
+  Map<String, dynamic> get object => asObject(data);
+
+  List<Map<String, dynamic>> get list => asObjectList(data);
+}
+
+/// The transport for `/api/v1`.
+///
+/// Everything the server changed about how it answers is handled here once:
+///
+///   * every response is `{"ok": ...}`, so success is a field and not the status;
+///   * a failure keeps its real HTTP status, which [ApiException] carries;
+///   * the token goes in `Authorization: Bearer` and nowhere else;
+///   * kiosk checks carry `X-Station-Key` and `X-Device-Code` instead of a login;
+///   * images are endpoints with `image/jpeg`, not base64 inside JSON.
+class ApiClient {
+  ApiClient._();
+
+  static final ApiClient instance = ApiClient._();
+
+  http.Client _http = http.Client();
+
+  /// Swap the transport so the envelope, the error mapping and the UTF-8 decode
+  /// can be exercised without a server. Not for app code.
+  @visibleForTesting
+  set httpClient(http.Client client) => _http = client;
+
+  /// Plenty for a JSON round trip, short enough that a dead server is obvious.
+  Duration timeout = const Duration(seconds: 15);
+
+  /// Face detection, recognition and a liveness pass run inside the request, and
+  /// a kiosk frame may hold several faces, each written in its own transaction.
+  Duration uploadTimeout = const Duration(seconds: 45);
+
+  /// Called when the server answers 401 on any route: the token expired, or the
+  /// account was deactivated. Wire this to sign out and show the login screen --
+  /// retrying cannot help, and every subsequent call would fail the same way.
+  void Function()? onUnauthorized;
+
+  String get baseUrl => AppConfig.apiBaseUrl;
+
+  Uri uri(String path, [Map<String, dynamic>? query]) {
+    final cleaned = <String, String>{};
+    query?.forEach((key, value) {
+      if (value == null) return;
+      final text = value.toString();
+      if (text.isEmpty) return;
+      cleaned[key] = text;
+    });
+    return Uri.parse('$baseUrl$path')
+        .replace(queryParameters: cleaned.isEmpty ? null : cleaned);
+  }
+
+  // ---------------------------------------------------------------- requests
+
+  Future<ApiEnvelope> get(
+    String path, {
+    Map<String, dynamic>? query,
+    bool station = false,
+  }) =>
+      _send(() => _http
+          .get(uri(path, query), headers: _headers(station: station))
+          .timeout(timeout));
+
+  Future<ApiEnvelope> post(
+    String path, {
+    Map<String, dynamic>? body,
+    Map<String, dynamic>? query,
+    bool station = false,
+    bool signalUnauthorized = true,
+  }) =>
+      _send(
+        () => _http
+            .post(
+              uri(path, query),
+              headers: _headers(station: station, json: true),
+              body: jsonEncode(body ?? const {}),
+            )
+            .timeout(timeout),
+        signalUnauthorized: signalUnauthorized,
+      );
+
+  Future<ApiEnvelope> patch(
+    String path, {
+    Map<String, dynamic>? body,
+  }) =>
+      _send(() => _http
+          .patch(
+            uri(path),
+            headers: _headers(json: true),
+            body: jsonEncode(body ?? const {}),
+          )
+          .timeout(timeout));
+
+  Future<ApiEnvelope> delete(
+    String path, {
+    Map<String, dynamic>? query,
+  }) =>
+      _send(() =>
+          _http.delete(uri(path, query), headers: _headers()).timeout(timeout));
+
+  /// Upload one image as `multipart/form-data`.
+  ///
+  /// Every route that looks at a face takes the frame this way under the field
+  /// name `image`, with any extra values -- `lat`, `lng` -- as sibling fields.
+  /// Give either [filePath] (a camera capture on disk) or [bytes] (a frame
+  /// already in memory).
+  Future<ApiEnvelope> postImage(
+    String path, {
+    String? filePath,
+    List<int>? bytes,
+    String filename = 'frame.jpg',
+    Map<String, String>? fields,
+    bool station = false,
+  }) async {
+    if (filePath == null && bytes == null) {
+      throw ArgumentError('postImage needs either filePath or bytes');
+    }
+    final request = http.MultipartRequest('POST', uri(path))
+      ..headers.addAll(_headers(station: station))
+      ..fields.addAll(fields ?? const {});
+
+    request.files.add(
+      filePath != null
+          ? await http.MultipartFile.fromPath('image', filePath,
+              filename: filename)
+          : http.MultipartFile.fromBytes('image', bytes!, filename: filename),
+    );
+
+    return _send(() async {
+      final streamed = await request.send().timeout(uploadTimeout);
+      return http.Response.fromStream(streamed);
+    });
+  }
+
+  /// Fetch an image endpoint's bytes.
+  ///
+  /// `GET /checks/<id>/photo` and `GET /employees/<id>/face` answer with
+  /// `image/jpeg`, so there is no envelope to decode -- but they are authenticated
+  /// like everything else, and a 404 there is a normal "no photo was captured".
+  Future<Uint8List> getImage(String path, {Map<String, dynamic>? query}) async {
+    try {
+      final response = await _http
+          .get(uri(path, query), headers: _headers())
+          .timeout(timeout);
+
+      if (response.statusCode == 200) return response.bodyBytes;
+      if (response.statusCode == 401) onUnauthorized?.call();
+      throw ApiException(
+        _errorFromBody(response) ?? 'could not load image',
+        statusCode: response.statusCode,
+      );
+    } on ApiException {
+      rethrow;
+    } catch (error) {
+      throw ApiException.network(_describeTransportFailure(error));
+    }
+  }
+
+  /// Headers for `Image.network` or `CachedNetworkImage`, so a widget can point
+  /// straight at [imageUrl] instead of buffering the bytes through Dart. The URL
+  /// alone is not enough: the token is not accepted in the query string.
+  ///
+  /// Both credentials, when both exist. A kiosk has no session at all, so an
+  /// image widget on that screen would otherwise send nothing and be refused;
+  /// the station headers are ignored by every route that does not ask for them.
+  Map<String, String> get imageHeaders => {
+        ...Session.instance.authHeaders,
+        ...StationConfig.instance.headers,
+      };
+
+  Uri imageUrl(String path, [Map<String, dynamic>? query]) => uri(path, query);
+
+  /// `GET /` -- liveness only, and outside `/api/v1`. Deliberately touches
+  /// nothing on the server, so it says "reachable", not "ready".
+  Future<bool> ping() async {
+    try {
+      final response = await _http
+          .get(Uri.parse('${AppConfig.apiRoot}/'))
+          .timeout(const Duration(seconds: 8));
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ----------------------------------------------------------------- plumbing
+
+  Map<String, String> _headers({bool station = false, bool json = false}) => {
+        'Accept': 'application/json',
+        if (json) 'Content-Type': 'application/json',
+        ...Session.instance.authHeaders,
+        if (station) ...StationConfig.instance.headers,
+      };
+
+  Future<ApiEnvelope> _send(
+    Future<http.Response> Function() request, {
+    bool signalUnauthorized = true,
+  }) async {
+    final http.Response response;
+    try {
+      response = await request();
+    } catch (error) {
+      throw ApiException.network(_describeTransportFailure(error));
+    }
+    return _decode(response, signalUnauthorized: signalUnauthorized);
+  }
+
+  ApiEnvelope _decode(
+    http.Response response, {
+    bool signalUnauthorized = true,
+  }) {
+    // Decode as UTF-8 explicitly. `response.body` follows the charset in the
+    // Content-Type header and falls back to latin-1, which mangles every
+    // Vietnamese name the server sends.
+    final text = utf8.decode(response.bodyBytes, allowMalformed: true);
+
+    Map<String, dynamic>? payload;
+    if (text.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(text);
+        if (decoded is Map<String, dynamic>) payload = decoded;
+      } on FormatException {
+        // Left null: handled below as a non-JSON answer, which means something
+        // other than this API replied -- a proxy error page, or the wrong host.
+      }
+    }
+
+    if (payload == null) {
+      throw ApiException(
+        'unexpected response from the server${_snippet(text)}',
+        statusCode: response.statusCode,
+      );
+    }
+
+    if (payload['ok'] == true) {
+      final meta = Map<String, dynamic>.from(payload)
+        ..remove('ok')
+        ..remove('data');
+      return ApiEnvelope(
+        data: payload['data'],
+        meta: meta,
+        statusCode: response.statusCode,
+      );
+    }
+
+    // `ok: false` -- or a status that says failure while the body says nothing
+    // useful. Either way the status is the server's, not one invented here.
+    //
+    // Not every 401 is an expired session: a wrong password is one too, and
+    // treating it as one would reset the login screen the user is typing into.
+    // Sign-in opts out; everything else opts in, because for an authenticated
+    // route a 401 means exactly one thing.
+    if (response.statusCode == 401 && signalUnauthorized) onUnauthorized?.call();
+    throw ApiException(
+      asStringOrNull(payload['error']) ?? 'request failed',
+      statusCode: response.statusCode,
+    );
+  }
+
+  String? _errorFromBody(http.Response response) {
+    try {
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is Map) return asStringOrNull(decoded['error']);
+    } catch (_) {
+      // An image route answering with something unparseable has nothing to add.
+    }
+    return null;
+  }
+
+  String _snippet(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return '';
+    return ': ${trimmed.substring(0, trimmed.length > 120 ? 120 : trimmed.length)}';
+  }
+
+  /// Say which failure it was. "Network error" for all three is what made the v1
+  /// screens indistinguishable when the server had simply moved.
+  String _describeTransportFailure(Object error) {
+    if (error is TimeoutException) {
+      return 'the server did not answer in time';
+    }
+    if (error is SocketException) {
+      return 'cannot reach the server at ${AppConfig.serverUrl}';
+    }
+    if (error is http.ClientException) {
+      return 'the connection was interrupted: ${error.message}';
+    }
+    if (error is HandshakeException) {
+      return 'the secure connection to the server was refused';
+    }
+    return error.toString();
+  }
+}

@@ -1,34 +1,43 @@
 import 'package:flutter/foundation.dart';
 
-/// AppLogger - Utility logging chỉ log ở debug mode
-/// Trong production release, tất cả logs sẽ bị disable tự động
+/// Debug logging, compiled out of a release build.
+///
+/// [warning] and [error] are the two exceptions: they print in release too,
+/// because a problem that only reproduces on a customer's handset is exactly the
+/// one nobody can attach a debugger to.
 class AppLogger {
-  /// Log debug info (chỉ hiển thị ở debug mode)
+  /// Verbose tracing. Debug builds only.
   static void debug(String message, [String? tag]) {
     if (kDebugMode) {
       final prefix = tag != null ? '[$tag] ' : '';
-      debugPrint('🐛 DEBUG: $prefix$message');
+      debugPrint('DEBUG: $prefix$message');
     }
   }
 
-  /// Log thông tin thông thường
+  /// Ordinary progress information. Debug builds only.
   static void info(String message, [String? tag]) {
     if (kDebugMode) {
       final prefix = tag != null ? '[$tag] ' : '';
-      debugPrint('ℹ️ INFO: $prefix$message');
+      debugPrint('INFO: $prefix$message');
     }
   }
 
-  /// Log cảnh báo (luôn hiển thị, kể cả production)
+  /// Something recoverable that a developer should still see. Always printed.
   static void warning(String message, [String? tag]) {
     final prefix = tag != null ? '[$tag] ' : '';
-    debugPrint('⚠️ WARNING: $prefix$message');
+    debugPrint('WARNING: $prefix$message');
   }
 
-  /// Log lỗi (luôn hiển thị, kể cả production)
-  static void error(String message, [Object? error, StackTrace? stackTrace, String? tag]) {
+  /// A failure. Always printed; the stack trace is debug-only, because it is
+  /// long and a release log is read by whoever has the device, not the source.
+  static void error(
+    String message, [
+    Object? error,
+    StackTrace? stackTrace,
+    String? tag,
+  ]) {
     final prefix = tag != null ? '[$tag] ' : '';
-    debugPrint('❌ ERROR: $prefix$message');
+    debugPrint('ERROR: $prefix$message');
     if (error != null) {
       debugPrint('   Error object: $error');
     }
@@ -37,18 +46,18 @@ class AppLogger {
     }
   }
 
-  /// Log network request (chỉ debug mode)
+  /// One HTTP round trip. Debug builds only.
   static void network(String method, String url, [int? statusCode]) {
     if (kDebugMode) {
       final status = statusCode != null ? ' [$statusCode]' : '';
-      debugPrint('🌐 NETWORK: $method $url$status');
+      debugPrint('NETWORK: $method $url$status');
     }
   }
 
-  /// Log FCM/Push notification (chỉ debug mode)
+  /// Push-notification plumbing. Debug builds only.
   static void fcm(String message) {
     if (kDebugMode) {
-      debugPrint('📱 FCM: $message');
+      debugPrint('FCM: $message');
     }
   }
 }

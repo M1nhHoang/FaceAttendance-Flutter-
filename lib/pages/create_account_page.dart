@@ -1,9 +1,15 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import '../globals.dart' as globals; // 👈 file chứa gIPAddress
+
+import '../api/api.dart';
+import '../widgets/widgets.dart';
 import 'add_users_page.dart';
 
+/// Add a person. HR or admin.
+///
+/// Replaces v1's `/register`, which was also the public sign-up route and which
+/// created a `station` account when the username happened to be the word
+/// "station". There is no self-registration in v2 and a kiosk is a device, so this
+/// screen has one job: create an employee, then enrol their face.
 class CreateAccountPage extends StatefulWidget {
   const CreateAccountPage({super.key});
 
@@ -12,111 +18,81 @@ class CreateAccountPage extends StatefulWidget {
 }
 
 class _CreateAccountPageState extends State<CreateAccountPage> {
-  final TextEditingController _usernameController = TextEditingController();
-  final TextEditingController _fullNameController = TextEditingController();
-  final TextEditingController _employeeIdController = TextEditingController();
-  final TextEditingController _phoneController = TextEditingController();
-  final TextEditingController _positionController = TextEditingController();
-  final TextEditingController _teamController = TextEditingController();
-  final TextEditingController _emailController = TextEditingController();
+  final _loginNameController = TextEditingController();
+  final _fullNameController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _phoneController = TextEditingController();
+  final _positionController = TextEditingController();
+  final _teamController = TextEditingController();
+  final _emailController = TextEditingController();
 
+  Role _role = Role.employee;
   bool _isLoading = false;
   String? _errorText;
-  String? _successText;
 
-  Future<void> _registerUser() async {
-    final username = _usernameController.text.trim();
+  @override
+  void dispose() {
+    _loginNameController.dispose();
+    _fullNameController.dispose();
+    _passwordController.dispose();
+    _phoneController.dispose();
+    _positionController.dispose();
+    _teamController.dispose();
+    _emailController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _create() async {
     final fullName = _fullNameController.text.trim();
-    final employeeId = _employeeIdController.text.trim();
     final phone = _phoneController.text.trim();
-    final position = _positionController.text.trim();
-    final team = _teamController.text.trim();
-    final email = _emailController.text.trim();
 
-    // Nếu là station → chỉ validate username
-    if (username.toLowerCase() == "station") {
-      if (username.isEmpty) {
-        setState(() {
-          _errorText = "Please fill in username";
-        });
-        Future.delayed(const Duration(seconds: 3), () {
-          if (mounted) setState(() => _errorText = null);
-        });
-        return;
-      }
-    } else {
-      // Nếu không phải station → validate tất cả
-      if (username.isEmpty ||
-          fullName.isEmpty ||
-          employeeId.isEmpty ||
-          phone.isEmpty ||
-          position.isEmpty ||
-          team.isEmpty ||
-          email.isEmpty) {
-        setState(() {
-          _errorText = "Please fill in all required fields";
-        });
-        Future.delayed(const Duration(seconds: 3), () {
-          if (mounted) setState(() => _errorText = null);
-        });
-        return;
-      }
+    // The server requires these two and issues the payroll code itself. A person
+    // with no login name and no password still exists and can be recognised at a
+    // kiosk -- they simply cannot sign in, which is the right shape for staff who
+    // never use the app. A phone number is not optional in the same way: a
+    // kiosk-only employee has no login and often no e-mail, so it is the only
+    // way to reach whoever a check belongs to.
+    if (fullName.isEmpty || phone.isEmpty) {
+      setState(() => _errorText = 'Cần họ tên và số điện thoại');
+      return;
     }
 
     setState(() {
       _isLoading = true;
       _errorText = null;
-      _successText = null;
     });
 
     try {
-      var response = await http.post(
-        Uri.parse('${globals.API_BASE_URL}/register'),
-        headers: {'Content-Type': 'application/json'},
-        body: json.encode({
-          'username': username.toLowerCase(),
-          'password': "123",
-          'full_name': username.toLowerCase() == "station" ? "" : fullName,
-          'employee_id': username.toLowerCase() == "station" ? "" : employeeId,
-          'phone': username.toLowerCase() == "station" ? "" : phone,
-          'position': username.toLowerCase() == "station" ? "" : position,
-          'team': username.toLowerCase() == "station" ? "" : team,
-          'email': username.toLowerCase() == "station" ? "" : email,
-        }),
+      final employee = await Api.employees.create(
+        fullName: fullName,
+        loginName: _loginNameController.text.trim(),
+        // Not trimmed, unlike every other field: a leading or trailing space is
+        // a legitimate password character and the person has to be able to sign
+        // in with exactly what they typed.
+        password: _passwordController.text,
+        role: _role,
+        email: _emailController.text.trim(),
+        phone: _phoneController.text.trim(),
+        position: _positionController.text.trim(),
+        team: _teamController.text.trim(),
       );
 
-      var data = json.decode(response.body);
-
-      if (data['success'] == true) {
-        if (_usernameController.text.trim().toLowerCase() == "station") {
-          if (mounted) {
-            Navigator.pop(context);
-          }
-          return;
-        }
-
-        if (!mounted) return;
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => AddUserPage(username)),
-        );
-      } else {
-        setState(() {
-          _errorText = data['message'] ?? 'Registration failed';
-        });
-        Future.delayed(const Duration(seconds: 3), () {
-          if (mounted) setState(() => _errorText = null);
-        });
-      }
-    } catch (e) {
+      if (!mounted) return;
+      // Straight into enrolment: an employee with no face cannot be recognised,
+      // so the account on its own does nothing yet. pushReplacement, so the back
+      // arrow on the next screen reaches the roster rather than a filled-in form
+      // that would submit a duplicate. `_isLoading` is deliberately left true --
+      // this State is disposed before it could matter.
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => AddUserPage(employee)),
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
       setState(() {
-        _errorText = 'Server error: $e';
-      });
-      Future.delayed(const Duration(seconds: 3), () {
-        if (mounted) setState(() => _errorText = null);
-      });
-    } finally {
-      setState(() {
+        // 409 is a duplicate employee_code or login_name, and the server names
+        // which one -- worth showing verbatim.
+        _errorText = error.message;
         _isLoading = false;
       });
     }
@@ -124,133 +100,152 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
 
   @override
   Widget build(BuildContext context) {
-    final isStation =
-        _usernameController.text.trim().toLowerCase() == "station";
+    final isTablet = AppBreakpoint.isTablet(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        title: const Text(
-          "Create account",
-          style: TextStyle(
-            color: Colors.purple,
-            fontWeight: FontWeight.bold,
-            fontSize: 20,
-          ),
-        ),
-        centerTitle: true,
-        backgroundColor: Colors.white,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            // Avatar
-            CircleAvatar(
-              radius: 50,
-              backgroundImage: const AssetImage("assets/logo1.png"),
-            ),
-            const SizedBox(height: 24),
-
-            // Form fields
-            _buildTextField(
-              _usernameController,
-              "User name",
-              Icons.person_outline,
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 12),
-
-            if (!isStation) ...[
-              _buildTextField(_fullNameController, "Full name", Icons.person),
-              const SizedBox(height: 12),
-              _buildTextField(
-                _positionController,
-                "Position",
-                Icons.work_outline,
+    return AzPage(
+      title: 'Thêm nhân viên',
+      subtitle: 'Tạo hồ sơ, rồi đăng ký khuôn mặt',
+      // Nine inputs. The scroll view is also the whole keyboard-avoidance story:
+      // without it the lower fields sit under the keyboard on a short handset.
+      scrollable: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // No `Form` and no per-field `validator`: the only rule is the
+          // two-field emptiness check inside _create(), which is where it has to
+          // stay so that a local complaint and a server complaint arrive in the
+          // same place.
+          AzSection(
+            title: 'Định danh',
+            children: [
+              // No employee-code field: the server issues the next sequential
+              // one. HR typing it was how three v1 accounts ended up sharing
+              // the code "001", and there is nothing here for them to look up.
+              AzField(
+                controller: _fullNameController,
+                label: 'Họ tên',
+                required: true,
+                // Filled person for the human, outlined for the account below:
+                // the two fields are meant to be told apart at a glance.
+                prefixIcon: Icons.person,
               ),
-              const SizedBox(height: 12),
-              _buildTextField(
-                _employeeIdController,
-                "Employee ID",
-                Icons.badge_outlined,
-                keyboardType: TextInputType.phone,
-              ),
-              const SizedBox(height: 12),
-              _buildTextField(
-                _phoneController,
-                "Phone number",
-                Icons.phone_outlined,
-                keyboardType: TextInputType.phone,
-              ),
-              const SizedBox(height: 12),
-              _buildTextField(_teamController, "Team", Icons.groups),
-              const SizedBox(height: 12),
-              _buildTextField(
-                _emailController,
-                "Email",
-                Icons.email_outlined,
-                keyboardType: TextInputType.emailAddress,
-              ),
-              const SizedBox(height: 12),
             ],
-
-            const SizedBox(height: 24),
-
-            // Save button
-            SizedBox(
-              width: 200,
-              height: 50,
-              child: ElevatedButton(
-                onPressed: _isLoading ? null : _registerUser,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.purple.shade400,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(30),
-                  ),
-                ),
-                child: _isLoading
-                    ? const CircularProgressIndicator(color: Colors.white)
-                    : const Text(
-                        "Save",
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+          ),
+          AzSection(
+            title: 'Đăng nhập',
+            children: [
+              AzField(
+                controller: _loginNameController,
+                label: 'Tên đăng nhập',
+                prefixIcon: Icons.person_outline,
               ),
-            ),
-            const SizedBox(height: 16),
-
-            if (_successText != null)
-              Text(_successText!, style: const TextStyle(color: Colors.green)),
-            if (_errorText != null)
-              Text(_errorText!, style: const TextStyle(color: Colors.red)),
+              const SizedBox(height: AppSpace.lg),
+              AzField(
+                controller: _passwordController,
+                label: 'Mật khẩu',
+                obscure: true,
+                prefixIcon: Icons.lock_outline,
+              ),
+              const SizedBox(height: AppSpace.md),
+              Text(
+                'Bỏ trống nếu người này chỉ chấm công tại máy và không cần '
+                'đăng nhập ứng dụng.',
+                style: AppText.meta,
+              ),
+            ],
+          ),
+          AzSection(
+            title: 'Liên hệ',
+            children: [
+              AzField(
+                controller: _phoneController,
+                label: 'Số điện thoại',
+                required: true,
+                keyboardType: TextInputType.phone,
+                prefixIcon: Icons.phone_outlined,
+              ),
+              const SizedBox(height: AppSpace.lg),
+              AzField(
+                controller: _emailController,
+                label: 'Email',
+                keyboardType: TextInputType.emailAddress,
+                prefixIcon: Icons.email_outlined,
+              ),
+            ],
+          ),
+          AzSection(
+            title: 'Tổ chức',
+            children: [
+              AzField(
+                controller: _positionController,
+                label: 'Chức vụ',
+                prefixIcon: Icons.work_outline,
+              ),
+              const SizedBox(height: AppSpace.lg),
+              AzField(
+                controller: _teamController,
+                label: 'Nhóm',
+                prefixIcon: Icons.groups,
+              ),
+            ],
+          ),
+          AzSection(
+            title: 'Vai trò',
+            children: [_roleField(isTablet)],
+          ),
+          const SizedBox(height: AppSpace.section),
+          if (_errorText != null) ...[
+            AzBanner(message: _errorText!),
+            const SizedBox(height: AppSpace.lg),
           ],
-        ),
+          // AzButton ellipsises its label rather than wrapping, and the pill
+          // style spends 32pt of padding on each side, so a long label is the
+          // first thing to break at a large text scale on a narrow handset --
+          // and a truncated primary action is the worst place for it. This is
+          // also the name the roster gives the same action, so the two screens
+          // agree. "Lưu" is dropped, not lost: this is the only submit on the
+          // form and the subtitle above already spells out the two steps.
+          AzButton(
+            label: 'Đăng ký khuôn mặt',
+            busy: _isLoading,
+            onPressed: _create,
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildTextField(
-    TextEditingController controller,
-    String hint,
-    IconData icon, {
-    TextInputType keyboardType = TextInputType.text,
-    void Function(String)? onChanged,
-  }) {
-    return TextField(
-      controller: controller,
-      keyboardType: keyboardType,
-      onChanged: onChanged,
-      decoration: InputDecoration(
-        prefixIcon: Icon(icon),
-        hintText: hint,
-        border: const OutlineInputBorder(
-          borderRadius: BorderRadius.all(Radius.circular(30)),
-        ),
+  /// The role is the whole authorisation model now, so it is set here explicitly
+  /// rather than inferred from the login name.
+  ///
+  /// Only an admin may create an admin. The server does NOT enforce this on
+  /// creation -- it takes whatever role the body names -- which means an HR
+  /// account could otherwise mint an admin and sign in as it, going around the
+  /// rule that only an admin may change a role. Not offering it here is a
+  /// courtesy, not a control; the server still needs the same check.
+  ///
+  /// The list is rebuilt on every build so the gate reads the live session.
+  /// Hoisting it into a constant or an initState field would hand HR the admin
+  /// option, because `Session.instance.role` is `Role.employee` until restore
+  /// completes and the list would never be rebuilt after it does.
+  Widget _roleField(bool isTablet) {
+    return DropdownButtonFormField<Role>(
+      initialValue: _role,
+      isExpanded: true,
+      style: AppText.scaled(AppText.body, isTablet),
+      icon: const Icon(Icons.expand_more, size: 20),
+      iconEnabledColor: AppColors.inkFaint,
+      dropdownColor: AppColors.surface,
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      decoration: const InputDecoration(
+        prefixIcon: Icon(Icons.security, size: 20),
       ),
+      items: [
+        for (final role in Role.values)
+          if (role != Role.admin || Session.instance.role.isAdmin)
+            DropdownMenuItem(value: role, child: Text(role.label)),
+      ],
+      onChanged: (value) => setState(() => _role = value ?? Role.employee),
     );
   }
 }

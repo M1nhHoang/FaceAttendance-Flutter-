@@ -1,782 +1,588 @@
 import 'package:flutter/material.dart';
-import 'identification_page.dart';
-import 'package:intl/intl.dart';
-import 'package:intl/date_symbol_data_local.dart';
-import 'dart:async';
 import 'package:flutter/services.dart';
-import 'dart:convert';
-import 'dart:io';
-import 'package:http/http.dart' as http;
-import '../globals.dart' as globals;
-import 'logs_page.dart';
-import 'config_time_page.dart';
-import 'employee_list_page.dart';
-import '../login_page/login_page.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:intl/intl.dart';
 
+import '../api/api.dart';
+import '../shell/app_shell.dart';
+import '../widgets/az/az_live_clock.dart';
+import '../widgets/widgets.dart';
+import 'identification_page.dart';
+
+/// The employee's own screen: who they are, and what today's record says.
+///
+/// Rebuilt around two facts of the v2 contract. First, a check has no direction,
+/// so the paired Check-In / Check-Out buttons are gone -- there is one action and
+/// the server decides at the end of the day which check was the arrival. Second,
+/// today is never judged: `GET /checks` returns facts and no verdict, because the
+/// day is not over. So nothing here says "late" or "left early"; that appears in
+/// History once the day is closed.
 class CheckinPage extends StatefulWidget {
   const CheckinPage({super.key});
 
   @override
-  // ignore: library_private_types_in_public_api
-  _CheckinPageState createState() => _CheckinPageState();
+  State<CheckinPage> createState() => _CheckinPageState();
 }
 
-final String avatarUrl = "https://i.pravatar.cc/150";
-
 class _CheckinPageState extends State<CheckinPage> {
-  String _timeString = '';
-  Timer? _timer;
+  /// A time-shaped slot with nothing in it yet, and its short form. The design
+  /// prints the absence rather than collapsing the row, so the card keeps its
+  /// height from the first frame.
+  static const String _noTime = '-- : -- : --';
+  static const String _noValue = '--';
+
+  /// The day target when no policy governs this person. Also the divisor's
+  /// fallback: the server can legitimately send `min_worked_minutes: 0`, so the
+  /// null and the zero are two different holes and both have to be plugged.
+  static const int _fallbackTargetMinutes = 480;
+
+  /// What the v1 `LayoutBuilder` always resolved to. It asked for 30% of
+  /// `constraints.maxHeight` inside a scroll view, so the height was infinite and
+  /// the clamp ceiling won every time; spelled as the literal it was, because the
+  /// 30% branch would come alive the moment anything bounded this card.
+  static const double _listMaxHeight = 200;
+  static const double _listMaxHeightTablet = 350;
+
+  static const double _checkThumbSize = 32;
+
+  /// Digits only -- Outfit carries no Vietnamese diacritics. The spaced
+  /// separators are the design's, and are the shape [_noTime] stands in for.
+  static final DateFormat _clockFormat = DateFormat('HH : mm : ss');
+  static final DateFormat _timeFormat = DateFormat('HH:mm:ss');
+
   bool _isLocaleReady = false;
 
-  DateTime? _checkinTime;
-  DateTime? _checkoutTime;
+  Employee? _me;
+  DaySummary? _day;
+  bool _isLoading = true;
+  String _errorMessage = '';
 
-  // --- New fields ---
-  List<Map<String, dynamic>> logs = [];
-  bool isLoadingLogs = false;
-  String errorMessage = '';
-  int totalTimeSecondsFromServer = 0; // lấy từ row đầu tiên
+  final ScrollController _checkListController = ScrollController();
 
-  // --- User info fields ---
-  String userFullName = '';
-  String userPosition = '';
-  String? userImageBase64;
-  ImageProvider? _avatarImageProvider;
-  int _currentIndex = 0;
   @override
   void initState() {
     super.initState();
 
-    // Initialize locale
+    // Only the long date needs this -- the clock and the check times are
+    // pattern-only -- but a `DateFormat` asked for Vietnamese weekday names it
+    // has not loaded throws, so nothing in the time block renders until it does.
     initializeDateFormatting('vi_VN').then((_) {
-      setState(() {
-        _isLocaleReady = true;
-        _timeString = _formatDateTime(DateTime.now());
-      });
-
-      _timer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
-        if (_isLocaleReady) _updateTime();
-      });
+      if (!mounted) return;
+      setState(() => _isLocaleReady = true);
     });
 
-    fetchUserInfo(); // <-- API user_info
-    fetchTodayLogs(); // <-- API logs
-
-    SystemChrome.setSystemUIOverlayStyle(
-      SystemUiOverlayStyle.light.copyWith(statusBarColor: Colors.transparent),
-    );
+    _load();
   }
 
-  final ScrollController _shiftListController = ScrollController();
   @override
   void dispose() {
-    _timer?.cancel();
-    _shiftListController.dispose();
+    _checkListController.dispose();
     super.dispose();
   }
 
-  void _updateTime() {
-    setState(() {
-      _timeString = _formatDateTime(DateTime.now());
-    });
-  }
-
-  String _formatDateTime(DateTime dateTime) {
-    if (!_isLocaleReady) return '';
-    return DateFormat('EEEE, dd/MM/yyyy', 'en_US').format(dateTime);
-  }
-
-  Future<void> _onCheckIn() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => IdentificationPage(title: "check_in"),
-      ),
-    );
-    fetchTodayLogs();
-  }
-
-  void _onCheckOut() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => IdentificationPage(title: "check_out"),
-      ),
-    );
-    fetchTodayLogs();
-  }
-
-  Duration get totalDuration {
-    if (_checkinTime != null && _checkoutTime != null) {
-      return _checkoutTime!.difference(_checkinTime!);
-    }
-    return Duration.zero;
-  }
-
-  double get totalHoursDouble => totalDuration.inSeconds / 3600.0;
-
-  Duration get serverTotalDuration =>
-      Duration(seconds: totalTimeSecondsFromServer);
-  double get serverTotalHoursDouble => totalTimeSecondsFromServer / 3600.0;
-
-  double get displayHours => (totalTimeSecondsFromServer > 0)
-      ? serverTotalHoursDouble
-      : totalHoursDouble;
-  Duration get displayDuration =>
-      (totalTimeSecondsFromServer > 0) ? serverTotalDuration : totalDuration;
-
-  String get formattedTotal => _formatDuration(displayDuration);
-
-  String _formatDuration(Duration duration) {
-    return "${duration.inHours.toString().padLeft(2, '0')} : "
-        "${duration.inMinutes.remainder(60).toString().padLeft(2, '0')} : "
-        "${duration.inSeconds.remainder(60).toString().padLeft(2, '0')}";
-  }
-
-  // --- User info API ---
-  Future<void> fetchUserInfo() async {
-         final url =
-           "${globals.API_BASE_URL}/user_info?user=${globals.gUserLogin}";
-    try {
-      final response = await http
-          .get(Uri.parse(url))
-          .timeout(const Duration(seconds: 5));
-      if (response.statusCode == 200) {
-        final jsonData = jsonDecode(response.body);
-        if (jsonData['status'] == 'success') {
-          final user = jsonData['user'];
-          setState(() {
-            userFullName = user['full_name'] ?? '';
-            userPosition = user['position'] ?? '';
-            userImageBase64 = user['image_normal_base64'];
-
-            if (userImageBase64 != null) {
-              _avatarImageProvider = MemoryImage(
-                base64Decode(userImageBase64!),
-              );
-            } else {
-              _avatarImageProvider = NetworkImage("https://i.pravatar.cc/150");
-            }
-          });
-        }
-      }
-    } catch (e) {
-      print("fetchUserInfo error: $e");
-    }
-  }
-
-  // --- Logs API ---
-  String _buildTodayUrl() {
-    String today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-      return "${globals.API_BASE_URL}/logs/daily?date=$today&user=${globals.gUserLogin}";
-  }
-
-  DateTime? _parseDateTime(dynamic v) {
-    if (v == null) return null;
-    try {
-      if (v is int) return DateTime.fromMillisecondsSinceEpoch(v * 1000);
-      if (v is double)
-        return DateTime.fromMillisecondsSinceEpoch((v * 1000).toInt());
-      if (v is String) {
-        final s = v.trim();
-        if (s.contains(' ')) return DateTime.parse(s.replaceFirst(' ', 'T'));
-        return DateTime.parse(s);
-      }
-    } catch (e) {}
-    return null;
-  }
-
-  int _parseInt(dynamic v) {
-    if (v == null) return 0;
-    if (v is int) return v;
-    if (v is double) return v.toInt();
-    if (v is String) return int.tryParse(v) ?? 0;
-    return 0;
-  }
-
-  Future<void> fetchTodayLogs() async {
+  /// Identity and today's checks, in parallel.
+  ///
+  /// `/me` re-reads the account from the database, so a role change or a
+  /// deactivation that happened while the app was closed is picked up here rather
+  /// than being discovered later by a 403 on some other screen.
+  Future<void> _load() async {
     if (!mounted) return;
     setState(() {
-      isLoadingLogs = true;
-      errorMessage = '';
+      _isLoading = true;
+      _errorMessage = '';
     });
 
-    final url = _buildTodayUrl();
-
     try {
-      final response = await http
-          .get(Uri.parse(url))
-          .timeout(const Duration(seconds: 15));
-      if (response.statusCode == 200) {
-        final jsonData = jsonDecode(response.body);
-        final List<dynamic> newLogs = jsonData['logs'] ?? [];
+      final results = await Future.wait([
+        Api.auth.me(),
+        Api.attendance.today(),
+      ]);
 
-        if (!mounted) return;
-        setState(() {
-          logs = newLogs.map((e) => Map<String, dynamic>.from(e)).toList();
-          if (logs.isNotEmpty) {
-            totalTimeSecondsFromServer =
-                _parseInt(logs.first['total_time']) * 60;
-            _checkinTime = _parseDateTime(logs.last['checkin_time']);
-            _checkoutTime = _parseDateTime(logs.last['checkout_time']);
-          } else {
-            totalTimeSecondsFromServer = 0;
-            _checkinTime = null;
-            _checkoutTime = null;
-          }
-          isLoadingLogs = false;
-        });
-      } else {
-        if (!mounted) return;
-        setState(() {
-          errorMessage = '❌ Server trả về lỗi: ${response.statusCode}';
-          isLoadingLogs = false;
-        });
-      }
-    } on TimeoutException {
       if (!mounted) return;
       setState(() {
-        errorMessage = '⚠️ Kết nối quá thời gian. Vui lòng thử lại.';
-        isLoadingLogs = false;
+        // Cast by position: the order of the `Future.wait` above is the only
+        // thing that makes these hold, and getting it wrong throws at runtime.
+        _me = results[0] as Employee;
+        _day = results[1] as DaySummary;
+        _isLoading = false;
       });
-    } on SocketException {
+
+      // `/me` also refreshed the stored role, and the role decides how many tabs
+      // the shell offers. Null-aware because this page is reachable as a plain
+      // route too, with no shell above it.
+      AppShellScope.of(context)?.onRoleChanged();
+    } on ApiException catch (error) {
       if (!mounted) return;
       setState(() {
-        errorMessage = '⚠️ Mất kết nối mạng. Kiểm tra wifi/server.';
-        isLoadingLogs = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        errorMessage = '❌ Lỗi không xác định: $e';
-        isLoadingLogs = false;
+        // A 401 is already handled globally -- the API layer clears the session
+        // and the app returns to the login screen -- so this only has to explain
+        // the failures the user can act on.
+        _errorMessage = error.message;
+        _isLoading = false;
       });
     }
   }
 
-  String _formatTime(String? datetime) {
-    if (datetime == null || datetime.isEmpty) return "--";
+  Future<void> _refreshDay() async {
     try {
-      final dt = DateTime.parse(datetime);
-      return DateFormat("HH:mm:ss").format(dt);
-    } catch (_) {
-      return "--";
+      final day = await Api.attendance.today();
+      if (!mounted) return;
+      setState(() => _day = day);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _errorMessage = error.message);
     }
   }
 
-  Widget _buildShiftList() {
-    if (logs.isEmpty) {
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          // ✅ Chiều cao tính theo phần trăm vùng hiển thị
-          double height = constraints.maxHeight * 0.3;
-
-          // ✅ Xác định thiết bị: tablet nếu chiều rộng > 600px
-          bool isTablet = MediaQuery.of(context).size.width > 600;
-
-          // ✅ Giới hạn linh hoạt theo thiết bị
-          double maxClamp = isTablet ? 350 : 200;
-          return SizedBox(
-            height: height.clamp(150, maxClamp), // Giới hạn min-max
-            child: Padding(
-              padding: const EdgeInsets.only(top: 16.0),
-              child: Row(
-                children: const [
-                  Text(
-                    "Shift 1:",
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      "Online --:--:--",
-                      style: TextStyle(color: Colors.green),
-                    ),
-                  ),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      "Offline --:--:--",
-                      style: TextStyle(color: Colors.red),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      );
-    }
-
-    final sortedLogs = List<Map<String, dynamic>>.from(logs)
-      ..sort((a, b) => (b['ca'] ?? 0).compareTo(a['ca'] ?? 0));
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        double listHeight = constraints.maxHeight * 0.3;
-        // ✅ Xác định tablet hay không
-        bool isTablet = MediaQuery.of(context).size.width > 600;
-
-        // ✅ Giới hạn khác nhau cho tablet / phone
-        double maxClamp = isTablet ? 350 : 200;
-        return ConstrainedBox(
-          constraints: BoxConstraints(
-        maxHeight: listHeight.clamp(150, maxClamp),
-      ),
-          child: Scrollbar(
-            controller: _shiftListController,
-            thumbVisibility: true,
-            child: ListView.builder(
-              controller: _shiftListController,
-              itemCount: sortedLogs.length,
-              itemBuilder: (context, index) {
-                final log = sortedLogs[index];
-                final ca = log['ca'] ?? index + 1;
-                final checkin = _formatTime(log['checkin_time']);
-                final checkout = _formatTime(log['checkout_time']);
-
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4.0),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: constraints.maxWidth * 0.2,
-                        child: Text(
-                          "Shift $ca:",
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                      SizedBox(
-                        width: constraints.maxWidth * 0.4,
-                        child: Text(
-                          "Online $checkin",
-                          style: const TextStyle(
-                            color: Colors.green,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      SizedBox(
-                        width: constraints.maxWidth * 0.4,
-                        child: Text(
-                          "Offline $checkout",
-                          style: const TextStyle(
-                            color: Colors.red,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ),
-        );
-      },
+  /// One action, no direction.
+  Future<void> _onCheck() async {
+    // Awaited, then refreshed: this is the only thing that puts a new check into
+    // today's list, so a fire-and-forget push would leave the screen stale until
+    // it was rebuilt from somewhere else.
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => const IdentificationPage()),
     );
+    await _refreshDay();
   }
 
+  /// Minutes between the first and last check so far.
+  ///
+  /// A span, not a payable figure and not a verdict: the day is still running and
+  /// a second check means the person stepped out, not that they finished.
+  int get _minutesPresent => _day?.minutesSoFar ?? 0;
 
-  String getGreeting() {
-    final hour = DateTime.now().hour;
-    if (hour >= 5 && hour < 12) {
-      return "Good Morning";
-    } else if (hour >= 12 && hour < 18) {
-      return "Good Afternoon";
-    } else {
-      return "Good Evening";
-    }
+  int get _targetMinutes => _day?.minWorkedMinutes ?? _fallbackTargetMinutes;
+
+  String get _presenceLabel => formatMinutes(_minutesPresent);
+
+  double get _progress =>
+      (_minutesPresent /
+              (_targetMinutes == 0 ? _fallbackTargetMinutes : _targetMinutes))
+          .clamp(0.0, 1.0);
+
+  String _timeOnly(DateTime? moment) =>
+      moment == null ? '--:--' : _timeFormat.format(moment);
+
+  String _longDate(DateTime moment) => _isLocaleReady
+      ? DateFormat('EEEE, dd/MM/yyyy', 'vi_VN').format(moment)
+      : _noValue;
+
+  static String _greeting(DateTime now) {
+    final hour = now.hour;
+    if (hour >= 5 && hour < 12) return 'Chào buổi sáng';
+    if (hour >= 12 && hour < 18) return 'Chào buổi chiều';
+    return 'Chào buổi tối';
   }
+
+  /// Dashes state an absence; they are not a reading, so they never take the ink
+  /// a real figure does.
+  static TextStyle _valueStyle(TextStyle base, bool present) =>
+      present ? base : base.copyWith(color: AppColors.inkDisabled);
 
   @override
   Widget build(BuildContext context) {
-    double progressValue = displayHours / 8.0;
-    if (progressValue > 1) progressValue = 1.0;
+    final isTablet = AppBreakpoint.isTablet(context);
+    final gutter = isTablet ? AppSpace.gutterTablet : AppSpace.gutter;
+    // The shell extends its body under the navigation bar, so the bottom inset
+    // here is the bar's own height: what the action button has to clear.
+    final insets = MediaQuery.paddingOf(context);
 
-    return Scaffold(
-      appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(0),
-        child: AppBar(
-          automaticallyImplyLeading: false,
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          flexibleSpace: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  const Color.fromARGB(255, 179, 166, 228),
-                  const Color.fromARGB(255, 179, 166, 228),
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-            ),
-          ),
-        ),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // The frosted header runs under the status bar, so its glyphs must be
+      // dark. v1 got that from the background colour of a zero-height AppBar,
+      // which silently overrode the SystemChrome call in its own initState;
+      // both are gone and this is the single place that decides it now.
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
       ),
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Colors.white, Color(0xFF7367F0), Color(0xFF74ABE2)],
-          ),
-        ),
-        child: SafeArea(
+      child: Scaffold(
+        body: AzBackground(
           child: Column(
             children: [
-              // Header
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 20,
-                ),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      const Color.fromARGB(255, 179, 166, 228),
-                      const Color.fromARGB(255, 179, 166, 228),
-                    ],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: const BorderRadius.only(
-                    bottomLeft: Radius.circular(25),
-                    bottomRight: Radius.circular(25),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 40,
-                      backgroundImage:
-                          _avatarImageProvider ??
-                          NetworkImage("https://i.pravatar.cc/150"),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            getGreeting(),
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.black54,
-                            ),
-                          ),
-                          Text(
-                            userFullName.isNotEmpty
-                                ? userFullName
-                                : "Loading ...",
-                            style: const TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.black,
-                            ),
-                          ),
-                          Text(
-                            userPosition.isNotEmpty ? userPosition : "",
-                            style: const TextStyle(color: Colors.black54),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(
-                        Icons.keyboard_return,
-                        color: Colors.purple,
-                      ),
-                      tooltip: "Logout",
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const LoginPage()),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 20),
-              // Work Time Card
+              _header(isTablet, gutter, insets.top),
               Expanded(
                 child: SingleChildScrollView(
-                  child: Center(
-                    child: Container(
-                      width: MediaQuery.of(context).size.width * 0.9,
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: const Color.fromARGB(255, 206, 198, 207),
-                        borderRadius: BorderRadius.circular(40),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const SizedBox(height: 10),
-
-                          // Vòng tròn progress
-                          Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              const SizedBox(
-                                width: 180,
-                                height: 180,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                              ),
-                              SizedBox(
-                                width: 180,
-                                height: 180,
-                                child: TweenAnimationBuilder<double>(
-                                  tween: Tween(begin: 0, end: progressValue),
-                                  duration: const Duration(seconds: 2),
-                                  builder: (context, value, child) {
-                                    return CircularProgressIndicator(
-                                      value: value,
-                                      strokeWidth: 10,
-                                      backgroundColor: Colors.blue,
-                                      color: Colors.green.shade500,
-                                    );
-                                  },
-                                ),
-                              ),
-                              Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const SizedBox(height: 16),
-                                  const Text(
-                                    "Total working hours",
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      color: Colors.black54,
-                                    ),
-                                  ),
-                                  Text(
-                                    formattedTotal,
-                                    style: const TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.black87,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  Text(
-                                    _timeString,
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w500,
-                                      color: Colors.black87,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-
-                          const SizedBox(height: 15),
-
-                          // Danh sách ca làm việc
-                          _buildShiftList(), // Bỏ Flexible, dùng SingleChildScrollView
-
-                          const SizedBox(height: 15),
-                        ],
-                      ),
-                    ),
+                  padding: EdgeInsets.fromLTRB(
+                    gutter,
+                    AppSpace.xl,
+                    gutter,
+                    AppSpace.xl,
                   ),
+                  // Left unbounded on purpose: the check list below sizes itself
+                  // against a fixed ceiling, not against this viewport.
+                  child: _capped(_card(isTablet)),
                 ),
               ),
-              SizedBox(height: 20),
-              // Check-in / Check-out buttons
-              SizedBox(
-                height: 50,
-                width: MediaQuery.of(context).size.width * 0.9,
-                child: Row(
-                  children: [
-                    if (_checkinTime == null && _checkoutTime == null) ...[
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: _onCheckIn,
-                          icon: const Icon(Icons.login),
-                          label: const Text("Check-In"),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.green,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 20),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: null,
-                          icon: const Icon(Icons.logout),
-                          label: const Text("Check-Out"),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.grey,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                        ),
-                      ),
-                    ] else if (_checkinTime != null &&
-                        _checkoutTime == null) ...[
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: null,
-                          icon: const Icon(Icons.login),
-                          label: const Text("Check-In"),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.grey,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 20),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: _onCheckOut,
-                          icon: const Icon(Icons.logout),
-                          label: const Text("Check-Out"),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.redAccent.shade100,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                        ),
-                      ),
-                    ] else if (_checkinTime != null &&
-                        _checkoutTime != null) ...[
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: () async {
-                            await fetchTodayLogs();
-                            setState(() {
-                              _checkinTime = null;
-                              _checkoutTime = null;
-                            });
-                          },
-                          icon: const Icon(Icons.refresh),
-                          label: const Text("New Time"),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.deepPurple,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              SizedBox(height: 25),
-              // BottomNavigationBar với gradient
               Padding(
-                padding: const EdgeInsets.all(0),
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(30),
-                    topRight: Radius.circular(30),
-                  ),
-                  child: SizedBox(
-                    height: 70,
-                    child: Container(
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.white,
-                            Color(0xFF7367F0),
-                            Color(0xFF74ABE2),
-                          ],
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black12,
-                            blurRadius: 8,
-                            offset: Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: BottomNavigationBar(
-                        type: BottomNavigationBarType.fixed,
-                        backgroundColor:
-                            Colors.green.shade100, // để hiện gradient
-                        currentIndex: _currentIndex,
-                        selectedItemColor: Colors.purple,
-                        unselectedItemColor: Colors.grey,
-                        onTap: (index) async {
-                          if (index == 1) {
-                            await Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => LogsPage(),
-                              ),
-                            );
-                          } else if (index == 2 &&
-                              (globals.gUserLogin == "hradmin" ||
-                                  globals.gUserLogin == "hradmin1")) {
-                            // await Navigator.push(
-                            //   context,
-                            //   MaterialPageRoute(
-                            //     builder: (context) => CreateAccountPage(),
-                            //   ),
-                            // );
-                            await Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => EmployeeListPage(),
-                              ),
-                            );
-                          } else if (index == 3 &&
-                              (globals.gUserLogin == "hradmin" ||
-                                  globals.gUserLogin == "hradmin1")) {
-                            await Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => ConfigTimePage(),
-                              ),
-                            );
-                          } else {
-                            setState(() {
-                              _currentIndex = index;
-                            });
-                          }
-                        },
-                        items: const [
-                          BottomNavigationBarItem(
-                            icon: Icon(Icons.check_circle),
-                            label: "Timekeeping",
-                          ),
-                          BottomNavigationBarItem(
-                            icon: Icon(Icons.history),
-                            label: "History",
-                          ),
-                          BottomNavigationBarItem(
-                            icon: Icon(Icons.admin_panel_settings),
-                            label: "HR",
-                          ),
-                          BottomNavigationBarItem(
-                            icon: Icon(Icons.person),
-                            label: "Settings",
-                          ),
-                        ],
-                      ),
-                    ),
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  0,
+                  gutter,
+                  insets.bottom + AppSpace.lg,
+                ),
+                // One button. There is nothing to pair it with: the first check
+                // of the day is the arrival and the last is the departure, so
+                // the app cannot know which this one will turn out to be.
+                child: _capped(
+                  AzButton(
+                    label: 'Chấm công',
+                    icon: Icons.center_focus_strong,
+                    onPressed: _onCheck,
                   ),
                 ),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  /// A tablet is wider than anything here is worth stretching to.
+  Widget _capped(Widget child) => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(
+        maxWidth: AppBreakpoint.maxContentWidth,
+      ),
+      child: child,
+    ),
+  );
+
+  Widget _header(bool isTablet, double gutter, double topInset) {
+    final subtitle = _me?.subtitle ?? '';
+
+    return AzGlassPanel(
+      // Square at the top: the panel runs to the edge of the screen and under
+      // the status bar, so only the bottom corners are ever visible.
+      borderRadius: const BorderRadius.only(
+        bottomLeft: Radius.circular(AppRadius.lg),
+        bottomRight: Radius.circular(AppRadius.lg),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        gutter,
+        topInset + AppSpace.lg,
+        gutter,
+        AppSpace.xl,
+      ),
+      child: _capped(
+        Row(
+          children: [
+            // The enrolled face, from its own endpoint. v1 shipped a base64 copy
+            // of it inside the user_info JSON.
+            AzAvatar(
+              employeeId: _me?.id,
+              name: _me?.displayName ?? '',
+              size: 64,
+            ),
+            const SizedBox(width: AppSpace.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // A minute is fine-grained enough for a greeting that turns
+                  // three times a day, and it rebuilds this line and nothing
+                  // else -- v1 rebuilt the whole screen every second to do it.
+                  AzLiveClock(
+                    interval: const Duration(minutes: 1),
+                    builder: (context, now) => Text(
+                      _greeting(now),
+                      style: AppText.scaled(AppText.label, isTablet),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Text(
+                    _me?.displayName ?? 'Đang tải ...',
+                    style: AppText.scaled(AppText.headingMd, isTablet),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (subtitle.isNotEmpty)
+                    Text(
+                      subtitle,
+                      style: AppText.scaled(AppText.meta, isTablet),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _card(bool isTablet) {
+    return AzGlassPanel(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Thời gian',
+            style: AppText.scaled(AppText.label, isTablet),
+          ),
+          const SizedBox(height: AppSpace.xs),
+          // The only live region on the screen: a tick repaints the clock and
+          // the date, and reaches neither the avatar, nor the presence bar, nor
+          // the list. It also stops itself while this tab is not the visible one.
+          AzLiveClock(
+            builder: (context, now) => Column(
+              children: [
+                // Shrunk, never wrapped. At the 1.3x text scale main.dart
+                // treats as supported, twelve glyphs at 40pt are wider than
+                // the card on a small handset; a second line would grow the
+                // card and shift everything under it. `scaleDown` only ever
+                // shrinks, so the default scale renders at full size.
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    _isLocaleReady ? _clockFormat.format(now) : _noTime,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: _valueStyle(
+                      AppText.scaled(AppText.clock, isTablet),
+                      _isLocaleReady,
+                    ),
+                  ),
+                ),
+                Text(
+                  _longDate(now),
+                  textAlign: TextAlign.center,
+                  style: _valueStyle(
+                    AppText.scaled(AppText.meta, isTablet),
+                    _isLocaleReady,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpace.xl),
+          _presence(isTablet),
+          const SizedBox(height: AppSpace.xl),
+          _dayEnds(isTablet),
+          const Divider(color: AppColors.border, height: AppSpace.section),
+          // Above the switch below, so it survives a failed background refresh
+          // the way it always has.
+          _statusLine(isTablet),
+          const SizedBox(height: AppSpace.md),
+          if (_isLoading)
+            const Padding(
+              padding: EdgeInsets.all(AppSpace.xxl),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_errorMessage.isNotEmpty)
+            AzError(message: _errorMessage, onRetry: _load, compact: true)
+          else
+            _checkList(isTablet),
+        ],
+      ),
+    );
+  }
+
+  /// The presence span against the policy target.
+  ///
+  /// The v1 ring made this the headline of the screen; it is a span and not a
+  /// verdict, so it reads better as a bar under the clock than as the largest
+  /// thing on the card.
+  Widget _presence(bool isTablet) {
+    return Column(
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            // Not "total working hours": that is decided when the day closes,
+            // and this span includes any time spent away in the middle of it.
+            Text(
+              'Thời gian có mặt',
+              style: AppText.scaled(AppText.label, isTablet),
+            ),
+            Text(
+              _presenceLabel,
+              style: AppText.scaled(AppText.figureSm, isTablet),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpace.sm),
+        TweenAnimationBuilder<double>(
+          // Safe to animate now that the clock no longer rebuilds this: a tween
+          // restarts whenever its end value changes, and the end value only
+          // changes when the server sends new minutes.
+          tween: Tween<double>(begin: 0, end: _progress),
+          duration: const Duration(seconds: 2),
+          builder: (context, value, _) => ClipRRect(
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+            child: LinearProgressIndicator(
+              value: value,
+              minHeight: AppSpace.sm,
+              color: AppColors.success,
+              // Not AppColors.subtle: the panel is already that colour.
+              backgroundColor: AppColors.border,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The two ends of the day, read off the summary rather than off a row: a v2
+  /// check carries no direction. `lastCheck` stays null while there is only one
+  /// check, which is the same fact the 'Chưa có lượt chấm ra' line states.
+  Widget _dayEnds(bool isTablet) {
+    return Row(
+      children: [
+        Expanded(child: _dayEnd(_day?.firstCheck, 'Vào', isTablet)),
+        Expanded(child: _dayEnd(_day?.lastCheck, 'Ra', isTablet)),
+      ],
+    );
+  }
+
+  Widget _dayEnd(DateTime? moment, String caption, bool isTablet) {
+    return Column(
+      children: [
+        // The same squeeze as the clock, in half the width: 'HH:mm:ss' at 24pt
+        // outgrows its column once the text scale is raised, and it holds no
+        // whitespace to break at, so it would overflow rather than wrap.
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            moment == null ? _noValue : _timeOnly(moment),
+            maxLines: 1,
+            softWrap: false,
+            style: _valueStyle(
+              AppText.scaled(AppText.figure, isTablet),
+              moment != null,
+            ),
+          ),
+        ),
+        Text(caption, style: AppText.scaled(AppText.caption, isTablet)),
+      ],
+    );
+  }
+
+  Widget _statusLine(bool isTablet) {
+    final day = _day;
+    if (day == null) return const SizedBox.shrink();
+
+    final expected = day.expectedStart;
+    final (tone, icon) = _statusStyle(day.status);
+
+    return Column(
+      children: [
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: AppSpace.sm,
+          runSpacing: AppSpace.xs,
+          children: [
+            // PresenceStatus.unknown has an empty label by design -- the server
+            // declining to characterise the day. Guarded here as well as inside
+            // AzChip, so the Wrap does not lay out spacing around nothing.
+            if (day.status.label.isNotEmpty)
+              AzChip(label: day.status.label, tone: tone, icon: icon),
+            // Stated as unknown, deliberately. One check means the departure was
+            // never recorded; showing the arrival time twice would invent one.
+            if (day.departureUnknown)
+              const AzChip(
+                label: 'Chưa có lượt chấm ra',
+                tone: AzTone.warning,
+                icon: Icons.pending_outlined,
+              ),
+          ],
+        ),
+        if (expected != null) ...[
+          const SizedBox(height: AppSpace.xs),
+          Text(
+            'Giờ vào theo quy định: ${expected.format()}',
+            style: AppText.scaled(AppText.meta, isTablet),
+          ),
+        ],
+      ],
+    );
+  }
+
+  static (AzTone, IconData) _statusStyle(PresenceStatus status) =>
+      switch (status) {
+        PresenceStatus.notStarted => (AzTone.unknown, Icons.schedule),
+        PresenceStatus.working => (AzTone.success, Icons.timelapse),
+        PresenceStatus.steppedOut => (AzTone.info, Icons.logout),
+        PresenceStatus.unknown => (AzTone.neutral, Icons.help_outline),
+      };
+
+  /// The day's checks, earliest first. Replaces v1's shift list: there are no
+  /// shifts in v2, only the checks themselves.
+  Widget _checkList(bool isTablet) {
+    final checks = _day?.checks ?? const <TimeCheck>[];
+
+    if (checks.isEmpty) {
+      return const AzEmpty(
+        message: 'Hôm nay chưa có lượt chấm nào',
+        icon: Icons.event_available_outlined,
+        compact: true,
+      );
+    }
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: isTablet ? _listMaxHeightTablet : _listMaxHeight,
+      ),
+      child: Scrollbar(
+        controller: _checkListController,
+        thumbVisibility: true,
+        child: ListView.builder(
+          controller: _checkListController,
+          padding: EdgeInsets.zero,
+          itemCount: checks.length,
+          itemBuilder: (context, index) {
+            final check = checks[index];
+            // Which check was the arrival is a property of the day, not of the
+            // row, so it is labelled from its position in server order. With one
+            // check only 'Vào' appears -- the pair of 'Chưa có lượt chấm ra'.
+            final isFirst = index == 0;
+            final isLast = index == checks.length - 1 && checks.length > 1;
+
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpace.xs),
+              child: Row(
+                children: [
+                  if (check.hasPhoto)
+                    AuthImage.check(check.id, size: _checkThumbSize)
+                  else
+                    const Icon(
+                      Icons.face,
+                      size: _checkThumbSize,
+                      color: AppColors.inkDisabled,
+                    ),
+                  const SizedBox(width: AppSpace.sm),
+                  Text(
+                    _timeOnly(check.loggedAt),
+                    style: AppText.figureSm,
+                  ),
+                  const SizedBox(width: AppSpace.sm),
+                  // The only elastic thing in the row: a narrow handset cannot
+                  // fit 'Máy chấm công' at full size beside a time and a label.
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: SourceChip(check.source),
+                    ),
+                  ),
+                  if (isFirst)
+                    const AzChip(
+                      label: 'Vào',
+                      tone: AzTone.success,
+                      dense: true,
+                    )
+                  else if (isLast)
+                    const AzChip(label: 'Ra', tone: AzTone.danger, dense: true),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );

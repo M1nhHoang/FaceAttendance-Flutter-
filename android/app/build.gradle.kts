@@ -4,18 +4,20 @@ import java.io.FileInputStream
 plugins {
     id("com.android.application")
     id("kotlin-android")
-    id("dev.flutter.flutter-gradle-plugin") // ⚠️ Flutter plugin luôn để sau Android & Kotlin
-    id("com.google.gms.google-services")    // ✅ Firebase / Google services
+    // Must come after the Android and Kotlin plugins.
+    id("dev.flutter.flutter-gradle-plugin")
+    id("com.google.gms.google-services")
 }
 
-// 🔐 Load thông tin từ key.properties
+// Signing credentials. key.properties is deliberately not in the repository, so
+// a release build fails at the packaging step on a machine without it.
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
-// 📱 Load Flutter version từ local.properties
+// Flutter's version, written into local.properties by the tool.
 val localProperties = Properties()
 val localPropertiesFile = rootProject.file("local.properties")
 if (localPropertiesFile.exists()) {
@@ -78,7 +80,8 @@ android {
             }
         }
         getByName("debug") {
-            // Debug build không cần ProGuard
+            // A debug build is not shrunk: ProGuard would strip the symbols a
+            // stack trace needs.
             isMinifyEnabled = false
             isShrinkResources = false
             ndk {
