@@ -34,10 +34,6 @@ class _LogsPageState extends State<LogsPage> {
   /// no-photo box, so a row cannot change height as the image lands.
   static const double _photoSize = 48;
 
-  /// Room under the check list for the manual-check button, which floats above
-  /// the last row rather than after it.
-  static const double _fabClearance = AppSpace.section * 2;
-
   int _tab = 0; // 0 = history, 1 = violations
   String _filterMode = 'month'; // 'date' = facts, 'month' = verdicts
   DateTime _selectedDate = DateTime.now();
@@ -85,11 +81,6 @@ class _LogsPageState extends State<LogsPage> {
 
   /// Facts for one day, rather than verdicts for a month.
   bool get _isDayMode => _tab == 0 && _filterMode == 'date';
-
-  /// The manual check is stamped on `_selectedDate`, not on today, so it may only
-  /// be offered where that date is on screen and a person has been chosen.
-  bool get _showManualCheck =>
-      _canManage && _isDayMode && _focusEmployeeId != null;
 
   EmployeeScope get _scope {
     if (_scopeAll && _canSeeEveryone) return EmployeeScope.everyone;
@@ -218,50 +209,79 @@ class _LogsPageState extends State<LogsPage> {
 
   // ------------------------------------------------------------------ actions
 
-  /// Record a check the system never saw. HR or admin.
+  /// Correct one end of a closed day: the arrival, or the departure.
   ///
-  /// This is what replaced automatic check-out: rather than inventing a departure
-  /// nobody observed, a person decides and the decision is stamped with their
-  /// name. The day is re-closed immediately, however old it is.
-  Future<void> _addManualCheck() async {
-    final employeeId = _focusEmployeeId;
-    if (employeeId == null) return;
+  /// Both are the same act underneath -- filing a check at a chosen minute --
+  /// because a v2 check carries no direction. Arrival is simply the first check
+  /// of the day and departure the last, so a check filed at 17:30 becomes the
+  /// departure by being the latest one, and nothing has to be told which end it
+  /// is. That is also why the two are guarded below rather than trusted: a
+  /// "departure" earlier than the current last check would be filed, accepted,
+  /// and change nothing, which reads as the app ignoring the correction.
+  ///
+  /// The day is re-closed immediately, however old it is, and nothing else ever
+  /// rewrites it: `close_day` only ever reads checks and recomputes, so a
+  /// correction survives every later run rather than needing to be protected
+  /// from one. v1's auto-checkout, which invented departures nobody observed,
+  /// was deleted with the refactor.
+  Future<void> _amendCheck(TimesheetDay day, {required bool departure}) async {
+    final existing = departure ? day.lastCheck : day.firstCheck;
+    final label = departure ? 'giờ ra' : 'giờ vào';
 
     final time = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.now(),
-      helpText: 'Giờ của lượt chấm',
+      initialTime: existing != null
+          ? TimeOfDay.fromDateTime(existing)
+          : TimeOfDay(hour: departure ? 17 : 8, minute: departure ? 30 : 0),
+      helpText: 'Chọn $label',
     );
     if (time == null || !mounted) return;
 
-    final note = await _askText('Lý do bổ sung lượt chấm', 'VD: quên chấm ra');
-    if (note == null || !mounted) return;
-
     final moment = DateTime(
-      _selectedDate.year,
-      _selectedDate.month,
-      _selectedDate.day,
+      day.workDate.year,
+      day.workDate.month,
+      day.workDate.day,
       time.hour,
       time.minute,
     );
 
+    // Stated before anything is written. Filing the check anyway would leave a
+    // row in the person's day that moved neither end of it.
+    if (departure && day.lastCheck != null && !moment.isAfter(day.lastCheck!)) {
+      _toast(
+        'Giờ ra phải muộn hơn ${DateFormat('HH:mm').format(day.lastCheck!)}',
+        false,
+      );
+      return;
+    }
+    if (!departure && day.firstCheck != null && !moment.isBefore(day.firstCheck!)) {
+      _toast(
+        'Giờ vào phải sớm hơn ${DateFormat('HH:mm').format(day.firstCheck!)}',
+        false,
+      );
+      return;
+    }
+
+    final note = await _askText('Lý do sửa $label', 'VD: quên chấm ra');
+    if (note == null || !mounted) return;
+
     try {
       final outcome = await Api.attendance.manualCheck(
-        employeeId: employeeId,
+        employeeId: day.employeeId,
         loggedAt: moment,
-        note: note.isEmpty ? null : note,
+        note: note.isEmpty ? 'Sửa $label' : note,
       );
       if (!mounted) return;
       _toast(
         outcome.recorded
-            ? 'Đã ghi lượt chấm${outcome.reclosed == null ? '' : ' và chốt lại ngày ${DateFormat('dd/MM').format(outcome.reclosed!)}'}'
+            ? 'Đã sửa $label thành ${DateFormat('HH:mm').format(moment)}'
             : outcome.reason ?? 'Không ghi được',
         outcome.recorded,
       );
       await _reload();
     } on ApiException catch (error) {
       if (!mounted) return;
-      // 403 here is separation of duty: HR may not file its own attendance.
+      // 403 is separation of duty: nobody may file their own attendance.
       _toast(error.message, false);
     }
   }
@@ -324,43 +344,49 @@ class _LogsPageState extends State<LogsPage> {
   /// cancellation, `''` is OK with nothing typed. A manual check accepts the
   /// empty string as "no note"; an excusal refuses it, because the endpoint
   /// requires a reason.
-  Future<String?> _askText(String title, String hint) async {
-    final controller = TextEditingController();
-    try {
-      return await showDialog<String>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(title),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            style: AppText.body,
-            decoration: InputDecoration(hintText: hint),
-          ),
-          actionsPadding: const EdgeInsets.fromLTRB(
-            AppSpace.lg,
-            0,
-            AppSpace.lg,
-            AppSpace.lg,
-          ),
-          actions: [
-            AzLink(
-              label: 'Huỷ',
-              color: AppColors.inkMuted,
-              onPressed: () => Navigator.pop(dialogContext),
-            ),
-            AzButton(
-              label: 'OK',
-              expand: false,
-              onPressed: () =>
-                  Navigator.pop(dialogContext, controller.text.trim()),
-            ),
-          ],
+  Future<String?> _askText(String title, String hint) {
+    // No TextEditingController, deliberately. There was one, created here and
+    // disposed in a `finally` around the await -- but `showDialog` completes the
+    // moment `Navigator.pop` is called, while the dialog route is still
+    // animating out and its TextField is still mounted and still reading the
+    // controller. Disposing it there tore the field's state out from under it,
+    // and the framework then failed `_dependents.isEmpty` when the route finally
+    // deactivated: a full-screen red error, from both callers.
+    //
+    // Keeping the text in a local closed over by `onChanged` removes the object
+    // whose lifetime was the problem. A dialog this small has nothing else a
+    // controller was buying.
+    var text = '';
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          autofocus: true,
+          style: AppText.body,
+          onChanged: (value) => text = value,
+          decoration: InputDecoration(hintText: hint),
         ),
-      );
-    } finally {
-      controller.dispose();
-    }
+        actionsPadding: const EdgeInsets.fromLTRB(
+          AppSpace.lg,
+          0,
+          AppSpace.lg,
+          AppSpace.lg,
+        ),
+        actions: [
+          AzLink(
+            label: 'Huỷ',
+            color: AppColors.inkMuted,
+            onPressed: () => Navigator.pop(dialogContext),
+          ),
+          AzButton(
+            label: 'OK',
+            expand: false,
+            onPressed: () => Navigator.pop(dialogContext, text.trim()),
+          ),
+        ],
+      ),
+    );
   }
 
   void _toast(String message, bool good) {
@@ -670,9 +696,27 @@ class _LogsPageState extends State<LogsPage> {
                 iconSize: 20,
                 icon: const Icon(Icons.more_vert, color: AppColors.inkFaint),
                 onSelected: (value) {
-                  if (value == 'excuse') _toggleExcuse(day);
+                  switch (value) {
+                    case 'in':
+                      _amendCheck(day, departure: false);
+                    case 'out':
+                      _amendCheck(day, departure: true);
+                    case 'excuse':
+                      _toggleExcuse(day);
+                  }
                 },
                 itemBuilder: (context) => [
+                  // The common correction first: somebody left and the camera
+                  // never saw them go, which is the case this menu exists for.
+                  PopupMenuItem(
+                    value: 'out',
+                    child: _menuRow(Icons.logout, 'Sửa giờ ra'),
+                  ),
+                  PopupMenuItem(
+                    value: 'in',
+                    child: _menuRow(Icons.login, 'Sửa giờ vào'),
+                  ),
+                  const PopupMenuDivider(),
                   PopupMenuItem(
                     value: 'excuse',
                     child: _menuRow(
@@ -1027,7 +1071,6 @@ class _LogsPageState extends State<LogsPage> {
         );
       }
       return ListView.separated(
-        padding: EdgeInsets.only(bottom: _showManualCheck ? _fabClearance : 0),
         itemCount: checks.length,
         separatorBuilder: (_, _) => const SizedBox(height: AppSpace.md),
         itemBuilder: (context, i) => _buildCheckCard(
@@ -1079,17 +1122,10 @@ class _LogsPageState extends State<LogsPage> {
         ),
       ),
       actions: [if (_canManage) _closeMenu()],
-      floatingActionButton: _showManualCheck
-          ? FloatingActionButton.extended(
-              // No hero: the shell keeps every tab mounted at once, so two FABs
-              // sharing Flutter's default tag would be two heroes in one subtree.
-              heroTag: null,
-              onPressed: _addManualCheck,
-              icon: const Icon(Icons.add),
-              label: const Text('Thêm lượt chấm'),
-              extendedTextStyle: AppText.button,
-            )
-          : null,
+      // No "Thêm lượt chấm" button. Filing a check that never happened is not
+      // how a wrong record gets corrected -- correcting the check that IS there
+      // is. That needs a server route to amend one, which does not exist yet:
+      // `time_logs` is append-only by design.
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

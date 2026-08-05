@@ -1,5 +1,10 @@
 import 'dart:typed_data';
 
+// For NetworkImage.evict() only -- this layer otherwise knows nothing about
+// widgets. Flutter's image cache is global and keyed on the URL, so the only
+// place that can invalidate a face is the call that replaces it.
+import 'package:flutter/widgets.dart';
+
 import '../api_client.dart';
 import '../models/employee.dart';
 import '../models/enums.dart';
@@ -151,7 +156,32 @@ class EmployeeEndpoints {
       bytes: bytes,
       filename: 'enrol_$employeeId.jpg',
     );
+    await evictFaceImage(employeeId);
     return FaceEnrolment.fromJson(envelope.object);
+  }
+
+  /// Forget the cached copy of somebody's face after it has been replaced.
+  ///
+  /// Flutter keys its image cache on the URL, and a person's face URL never
+  /// changes -- it is `/employees/<id>/face` for the whole life of the account.
+  /// So re-enrolling put new bytes on the server and every avatar in the app went
+  /// on drawing the old ones until the process was killed: the enrolment looked
+  /// like it had silently done nothing.
+  ///
+  /// Done here rather than at each call site because this is the only route that
+  /// replaces the image, so this is the only place that can know the cache is
+  /// stale. Both variants go: they are two addresses for one photograph and are
+  /// cached separately.
+  ///
+  /// The station's copy of the same face is deliberately not evicted here --
+  /// reaching it would mean importing the API facade this file is part of. A
+  /// kiosk re-reads it on the next check anyway, and enrolment does not happen
+  /// on a kiosk.
+  Future<void> evictFaceImage(int employeeId) async {
+    for (final variant in FaceVariant.values) {
+      await NetworkImage(faceImageUrl(employeeId, variant: variant).toString())
+          .evict();
+    }
   }
 
   /// The enrolled photo as JPEG bytes. 404 when nobody enrolled one.

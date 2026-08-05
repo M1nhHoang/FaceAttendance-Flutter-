@@ -27,6 +27,12 @@ import '../widgets/widgets.dart';
 /// The live preview is this screen's photograph, so the controls sit on a white
 /// page sheet below it rather than on glass: frosted panels belong over a photo,
 /// and there is no photo left once the preview ends.
+///
+/// Pressing the shutter ends the preview immediately. The frame that was taken
+/// replaces it as a still, and the camera is released -- both because an
+/// enrolment can take several seconds on the server and a preview that goes on
+/// moving through all of it says, wrongly, that the photograph has not been
+/// taken yet. Operators read that as "keep holding the tablet up", and did.
 class AddUserPage extends StatefulWidget {
   final Employee employee;
 
@@ -69,6 +75,18 @@ class _AddUserPageState extends State<AddUserPage> {
   _EnrolStatus _statusKind = _EnrolStatus.pending;
   bool _isSending = false;
 
+  /// The photograph that was taken, shown in place of the preview from the
+  /// moment the shutter is pressed until the operator either leaves or retakes.
+  /// Non-null is the whole of "the camera is no longer running": the widget
+  /// tree stops asking for [CameraPreview], so the controller can be released.
+  _Shot? _shot;
+
+  /// Why the camera could not be opened. Rendered, unlike the message
+  /// `_initCamera` used to write into `_status`, which only the ready branch
+  /// showed -- so a denied permission left this screen spinning for ever with
+  /// the reason sitting in a field nobody drew.
+  String? _cameraError;
+
   final FaceDetector _detector = FaceDetector(
     options: FaceDetectorOptions(performanceMode: FaceDetectorMode.accurate),
   );
@@ -97,7 +115,18 @@ class _AddUserPageState extends State<AddUserPage> {
     _initCamera();
   }
 
+  /// Open the camera, or say why it could not be opened.
+  ///
+  /// Also the way back from a still: releasing and rebuilding the controller is
+  /// what "Chụp lại" does, so this has to be safe to call over a live one.
   Future<void> _initCamera() async {
+    await _releaseCamera();
+    if (!mounted) return;
+    setState(() {
+      _cameraError = null;
+      _stage = _ReadyStage.starting;
+    });
+
     try {
       final cameras = await availableCameras();
       final frontCamera = cameras.firstWhere(
@@ -105,7 +134,7 @@ class _AddUserPageState extends State<AddUserPage> {
         orElse: () => cameras.first,
       );
       _sensorOrientation = frontCamera.sensorOrientation;
-      _controller = CameraController(
+      final controller = CameraController(
         frontCamera,
         ResolutionPreset.medium,
         enableAudio: false,
@@ -115,23 +144,88 @@ class _AddUserPageState extends State<AddUserPage> {
             ? ImageFormatGroup.yuv420
             : ImageFormatGroup.bgra8888,
       );
-      await _controller!.initialize();
-      if (!mounted) return;
-      setState(() => _stage = _ReadyStage.searching);
-      await _controller!.startImageStream(_onFrame);
+      await controller.initialize();
+      // Leaving this screen during the initialise leaves a live camera behind
+      // that nothing will ever dispose, because dispose() has already run.
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+      _controller = controller;
+      setState(() {
+        _stage = _ReadyStage.searching;
+        // The live preview is back, so the still it replaced goes. Cleared here
+        // rather than at the tap on "Chụp lại" so the operator keeps looking at
+        // the photograph until there is a moving picture to replace it with.
+        _shot = null;
+        _readyFrame = null;
+      });
+      await controller.startImageStream(_onFrame);
       _streaming = true;
     } catch (e) {
-      if (mounted) {
-        setState(
-          () => _setStatus(_EnrolStatus.failed, 'Lỗi khởi tạo camera: $e'),
-        );
-      }
+      if (!mounted) return;
+      setState(() {
+        _cameraError = '$e';
+        // The still goes too, or it keeps winning in `_body` and the reason the
+        // camera would not open is never drawn. That is the dead end this path
+        // reaches from the gallery: enrol a photo with no camera, be refused,
+        // press "Chụp lại", and nothing at all appears to happen.
+        _shot = null;
+      });
     }
+  }
+
+  /// Stop feeding the detector and hold the last frame on screen.
+  ///
+  /// Order matters and is not interchangeable: on Android `stopImageStream`
+  /// rebuilds the capture session and starts the preview again, so pausing
+  /// first would be undone a moment later and the preview would carry on moving
+  /// through the encode.
+  Future<void> _pauseCamera() async {
+    final controller = _controller;
+    if (controller == null) return;
+    try {
+      if (_streaming) {
+        await controller.stopImageStream();
+        _streaming = false;
+      }
+      // The surface keeps its last frame, which is what makes the picture stop
+      // at the moment of the tap rather than when the JPEG is ready several
+      // hundred milliseconds later.
+      await controller.pausePreview();
+    } catch (e) {
+      if (kDebugMode) print("Could not pause the preview: $e");
+    }
+  }
+
+  /// Give the camera back to the system.
+  ///
+  /// Called once the still is on screen, so the sensor and its indicator light
+  /// go off while the server is working. Every step is guarded: a controller
+  /// that failed to initialise, or one already disposed, must not turn a
+  /// successful enrolment into a crash on the way out.
+  Future<void> _releaseCamera() async {
+    final controller = _controller;
+    _controller = null;
+    if (controller == null) return;
+    if (_streaming) {
+      // Disposing a controller that is still streaming throws on Android.
+      try {
+        await controller.stopImageStream();
+      } catch (_) {}
+      _streaming = false;
+    }
+    try {
+      await controller.dispose();
+    } catch (_) {}
   }
 
   /// Judge the live frame: one face, close enough, looking straight ahead.
   Future<void> _onFrame(CameraImage image) async {
-    if (_isDetecting || _isSending || !mounted) return;
+    // `_shot` as well as `_isSending`: a frame that arrives in the gap between
+    // the shutter and the stream actually stopping must not overwrite the frame
+    // that is already being enrolled.
+    if (_isDetecting || _isSending || _shot != null || !mounted) return;
     final now = DateTime.now();
     if (now.difference(_lastDetectionAt).inMilliseconds < _detectionIntervalMs) {
       return;
@@ -215,25 +309,31 @@ class _AddUserPageState extends State<AddUserPage> {
 
   @override
   void dispose() {
+    // Not _releaseCamera: this cannot await, and an initialise still in flight
+    // is handled by the mounted check inside _initCamera, which disposes the
+    // controller it built rather than handing it to a dead State.
+    final controller = _controller;
+    _controller = null;
     // Stop the stream before disposing the controller: disposing one that is
     // still streaming throws on Android.
     if (_streaming) {
       try {
-        _controller?.stopImageStream();
+        controller?.stopImageStream();
       } catch (_) {}
+      _streaming = false;
     }
-    _controller?.dispose();
+    controller?.dispose();
     _detector.close();
     super.dispose();
   }
 
   /// One frame, from the live preview or from the gallery.
+  ///
+  /// The caller has already set `_isSending` and the pending message. That has
+  /// to happen at the moment of the tap rather than here: on the camera path
+  /// there is a freeze and an encode in between, and the preview would go on
+  /// moving through both of them.
   Future<void> _enrol({String? filePath, Uint8List? bytes}) async {
-    setState(() {
-      _isSending = true;
-      _setStatus(_EnrolStatus.pending, 'Đang đăng ký ...');
-    });
-
     try {
       final result = await Api.employees.enrolFace(
         widget.employee.id,
@@ -287,7 +387,7 @@ class _AddUserPageState extends State<AddUserPage> {
   /// makes this hardware hand the preview a mis-decoded red frame. The stream
   /// frame is the one that was actually judged, and it is the same resolution.
   Future<void> _captureAndSend() async {
-    if (_isSending) return;
+    if (_isSending || _shot != null) return;
     final frame = _readyFrame;
     if (frame == null || !_stage.isReady) {
       setState(
@@ -298,8 +398,13 @@ class _AddUserPageState extends State<AddUserPage> {
 
     setState(() {
       _isSending = true;
-      _setStatus(_EnrolStatus.pending, 'Đang đăng ký ...');
+      _setStatus(_EnrolStatus.pending, 'Đã chụp xong. Đang gửi lên máy chủ ...');
     });
+
+    // Before the encode, not after it. Everything below this line takes time an
+    // operator can see, and the point of the whole change is that none of it is
+    // spent in front of a moving picture.
+    await _pauseCamera();
 
     final jpeg = await encodePreviewFrame(
       frame,
@@ -314,23 +419,52 @@ class _AddUserPageState extends State<AddUserPage> {
         _isSending = false;
         _setStatus(_EnrolStatus.failed, 'Không đọc được khung hình. Thử lại.');
       });
+      // The preview is paused and there is no still to show, so the screen has
+      // nothing left to draw. Rebuild the camera rather than leave it frozen.
+      await _initCamera();
       return;
     }
+
+    setState(() => _shot = _Shot.bytes(jpeg));
+    // Released after this frame paints, not before it: disposing a controller
+    // that CameraPreview is still holding is what makes the plugin throw.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _releaseCamera());
+
     await _enrol(bytes: jpeg);
   }
 
   Future<void> _pickFromGallery() async {
-    if (_isSending) return;
+    if (_isSending || _shot != null) return;
     final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
     // Not gated on the live readiness check -- there is no live frame to judge.
     // The server still refuses a picture with no face or with two.
-    if (picked != null) await _enrol(filePath: picked.path);
+    if (picked == null || !mounted) return;
+
+    setState(() {
+      _isSending = true;
+      _shot = _Shot.file(picked.path);
+      _setStatus(_EnrolStatus.pending, 'Đang gửi ảnh lên máy chủ ...');
+    });
+    await _pauseCamera();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _releaseCamera());
+
+    await _enrol(filePath: picked.path);
+  }
+
+  /// Back to a live preview after a refusal.
+  ///
+  /// Clears the message here rather than in `_initCamera`, which is also the
+  /// recovery path for a frame that could not be encoded -- and that one has to
+  /// keep its reason on screen, or the shutter appears to have done nothing.
+  Future<void> _retake() async {
+    if (_isSending) return;
+    setState(() => _setStatus(_EnrolStatus.pending, ''));
+    await _initCamera();
   }
 
   @override
   Widget build(BuildContext context) {
     final isTablet = AppBreakpoint.isTablet(context);
-    final ready = _controller?.value.isInitialized ?? false;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: _overlayStyle,
@@ -338,18 +472,109 @@ class _AddUserPageState extends State<AddUserPage> {
         // CameraPreview keeps the sensor's aspect ratio, so something has to
         // fill the letterbox around it.
         backgroundColor: AppColors.ink,
-        body: ready ? _cameraBody(isTablet) : _initialising(),
+        body: _body(isTablet),
       ),
     );
   }
 
-  /// Camera-init failure also lands here, permanently: `_initCamera` writes its
-  /// error into `_status`, which only the ready branch renders, so a denied
-  /// permission spins for ever. Left as found -- surfacing it is a fix, not a
-  /// restyle, and it needs the owner's call.
+  /// A still outranks the camera: once a photograph has been taken the screen
+  /// keeps showing it whether or not there is a controller left alive, which is
+  /// the point -- the camera has been given back to the system by then.
+  Widget _body(bool isTablet) {
+    if (_shot != null) return _cameraBody(isTablet);
+    if (_cameraError != null) return _cameraFailed(isTablet);
+    if (_controller?.value.isInitialized ?? false) return _cameraBody(isTablet);
+    return _initialising();
+  }
+
   Widget _initialising() {
     return const Center(
       child: CircularProgressIndicator(color: AppColors.onAction),
+    );
+  }
+
+  /// The camera could not be opened -- almost always a denied permission.
+  ///
+  /// This screen used to spin for ever here: the reason was written into
+  /// `_status`, which only the ready branch drew, so nothing was ever shown and
+  /// there was no way out except the back gesture. Enrolling from a photograph
+  /// still works with no camera at all, so it is offered rather than only the
+  /// retry.
+  Widget _cameraFailed(bool isTablet) {
+    return SafeArea(
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(AppSpace.xxl),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: AppBreakpoint.maxContentWidth,
+            ),
+            child: Container(
+              padding: const EdgeInsets.all(AppSpace.xxl),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(AppRadius.lg),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Icon(
+                    Icons.no_photography_outlined,
+                    size: 40,
+                    color: AppColors.danger,
+                  ),
+                  const SizedBox(height: AppSpace.md),
+                  Text(
+                    'Không mở được camera',
+                    textAlign: TextAlign.center,
+                    style: AppText.scaled(AppText.headingSm, isTablet),
+                  ),
+                  const SizedBox(height: AppSpace.sm),
+                  Text(
+                    'Kiểm tra quyền truy cập camera trong Cài đặt của thiết bị, '
+                    'hoặc đăng ký bằng một ảnh có sẵn.',
+                    textAlign: TextAlign.center,
+                    style: AppText.scaled(
+                      AppText.body.copyWith(color: AppColors.inkMuted),
+                      isTablet,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpace.sm),
+                  // The platform's own words. Useless to an operator on its own,
+                  // which is why it sits under the sentence that is not -- but it
+                  // is the only thing that tells whoever they ring which failure
+                  // this was.
+                  Text(
+                    _cameraError ?? '',
+                    textAlign: TextAlign.center,
+                    style: AppText.scaled(AppText.meta, isTablet),
+                  ),
+                  const SizedBox(height: AppSpace.xl),
+                  AzButton(
+                    label: 'Thử lại',
+                    icon: Icons.refresh,
+                    onPressed: () => _initCamera(),
+                  ),
+                  const SizedBox(height: AppSpace.sm),
+                  AzButton.secondary(
+                    label: 'Chọn ảnh từ thư viện',
+                    icon: Icons.photo_library_outlined,
+                    onPressed: _isSending ? null : _pickFromGallery,
+                  ),
+                  const SizedBox(height: AppSpace.xs),
+                  Center(
+                    child: AzLink(
+                      label: 'Quay lại',
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -374,13 +599,16 @@ class _AddUserPageState extends State<AddUserPage> {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        CameraPreview(_controller!),
-                        Positioned(
-                          left: AppSpace.lg,
-                          right: AppSpace.lg,
-                          bottom: AppSpace.lg,
-                          child: _readyStrip(isTablet),
-                        ),
+                        _viewfinder(),
+                        if (_shotOverlay(isTablet) case final overlay?)
+                          overlay
+                        else if (_shot == null)
+                          Positioned(
+                            left: AppSpace.lg,
+                            right: AppSpace.lg,
+                            bottom: AppSpace.lg,
+                            child: _readyStrip(isTablet),
+                          ),
                       ],
                     ),
                   ),
@@ -391,6 +619,108 @@ class _AddUserPageState extends State<AddUserPage> {
           ),
         );
       },
+    );
+  }
+
+  /// Live video, or the photograph that replaced it.
+  ///
+  /// The still is drawn `contain`, for the same reason the preview is not
+  /// cropped: this is the frame the server is judging, and a crop that tidied
+  /// it up would hide the second face that comes back as a 422.
+  ///
+  /// It is not mirrored, and the front preview above it was. That flip is worth
+  /// living with -- the still has to be the picture that was actually sent, not
+  /// a friendlier version of it, or an operator comparing it against the person
+  /// in front of them is comparing it against something else.
+  Widget _viewfinder() {
+    final shot = _shot;
+    if (shot != null) {
+      return ColoredBox(
+        color: AppColors.ink,
+        child: Center(child: shot.build()),
+      );
+    }
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) {
+      return const ColoredBox(color: AppColors.ink);
+    }
+    return CameraPreview(controller);
+  }
+
+  /// What is happening to the photograph, said over the photograph.
+  ///
+  /// Null while the preview is live -- [_readyStrip] has that job -- and null
+  /// again once an attempt has failed, because the panel below is already
+  /// carrying the reason and the retake button, and the operator needs to see
+  /// the picture that was refused.
+  Widget? _shotOverlay(bool isTablet) {
+    if (_isSending) {
+      return _scrim(
+        isTablet,
+        icon: null,
+        title: 'Đã chụp xong',
+        // The sentence the whole change exists for. An operator who is not told
+        // this holds the tablet up to somebody's face for the entire enrolment,
+        // because until now nothing on the screen said the photograph had been
+        // taken.
+        detail: 'Đang gửi lên máy chủ — bạn có thể hạ điện thoại xuống.',
+      );
+    }
+    if (_statusKind == _EnrolStatus.done && _status.isNotEmpty) {
+      return _scrim(
+        isTablet,
+        icon: Icons.check_circle,
+        title: 'Đã đăng ký',
+        detail: _status,
+        tone: AppColors.success,
+      );
+    }
+    return null;
+  }
+
+  Widget _scrim(
+    bool isTablet, {
+    required IconData? icon,
+    required String title,
+    required String detail,
+    Color tone = Colors.white,
+  }) {
+    return IgnorePointer(
+      child: ColoredBox(
+        color: Colors.black.withValues(alpha: 0.55),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpace.xxl),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null)
+                  Icon(icon, size: 48, color: tone)
+                else
+                  SizedBox(
+                    height: 40,
+                    width: 40,
+                    child: CircularProgressIndicator(strokeWidth: 3, color: tone),
+                  ),
+                const SizedBox(height: AppSpace.lg),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: AppText.scaled(AppText.headingSm, isTablet)
+                      .copyWith(color: tone),
+                ),
+                const SizedBox(height: AppSpace.xs),
+                Text(
+                  detail,
+                  textAlign: TextAlign.center,
+                  style: AppText.scaled(AppText.prose, isTablet)
+                      .copyWith(color: Colors.white),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -423,8 +753,13 @@ class _AddUserPageState extends State<AddUserPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _identity(isTablet),
-                  const SizedBox(height: AppSpace.md),
-                  _guidance(isTablet),
+                  // Framing advice is for somebody still framing. Once the
+                  // photograph is taken it is one more thing to read while
+                  // waiting, and it describes a camera that is no longer on.
+                  if (_shot == null) ...[
+                    const SizedBox(height: AppSpace.md),
+                    _guidance(isTablet),
+                  ],
                   const SizedBox(height: AppSpace.lg),
                   _controls(),
                   if (_status.isNotEmpty) ...[
@@ -578,7 +913,17 @@ class _AddUserPageState extends State<AddUserPage> {
     );
   }
 
+  /// A shutter and a gallery pick while there is something to photograph; a way
+  /// forward and a way back once there is not.
+  ///
+  /// The swap is deliberate. Leaving a greyed shutter under a photograph that
+  /// has already been taken is what a spinning preview was in miniature: a
+  /// control for an action that is no longer the one in front of the operator.
   Widget _controls() {
+    return _shot == null ? _liveControls() : _shotControls();
+  }
+
+  Widget _liveControls() {
     return Row(
       children: [
         Expanded(
@@ -606,6 +951,32 @@ class _AddUserPageState extends State<AddUserPage> {
               size: 56,
               onPressed: _isSending ? null : _pickFromGallery,
             ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _shotControls() {
+    // Disabled on success as well as while sending: the screen closes itself a
+    // moment later, and a retake that reopened the camera in that gap would
+    // leave a live camera behind on a route that is already popping.
+    final settled = !_isSending && _statusKind != _EnrolStatus.done;
+
+    return Row(
+      children: [
+        Expanded(
+          child: AzButton.secondary(
+            label: 'Huỷ',
+            onPressed: () => Navigator.pop(context),
+          ),
+        ),
+        const SizedBox(width: AppSpace.md),
+        Expanded(
+          child: AzButton(
+            label: 'Chụp lại',
+            icon: Icons.refresh,
+            onPressed: settled ? _retake : null,
           ),
         ),
       ],
@@ -651,6 +1022,30 @@ class _AddUserPageState extends State<AddUserPage> {
         ),
       ),
     );
+  }
+}
+
+/// The photograph on screen, from whichever of the two sources produced it.
+///
+/// Both cases exist because both are enrolled: the camera path holds the JPEG
+/// it is uploading, and the gallery path holds a file the picker has already
+/// written. Keeping the bytes rather than re-reading them is what makes the
+/// still and the upload provably the same picture.
+class _Shot {
+  const _Shot.bytes(Uint8List this.jpeg) : path = null;
+  const _Shot.file(String this.path) : jpeg = null;
+
+  final Uint8List? jpeg;
+  final String? path;
+
+  Widget build() {
+    final bytes = jpeg;
+    if (bytes != null) {
+      // gaplessPlayback so the still does not blink white while the decode
+      // runs; there is nothing behind it but the letterbox.
+      return Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true);
+    }
+    return Image.file(File(path!), fit: BoxFit.contain);
   }
 }
 
