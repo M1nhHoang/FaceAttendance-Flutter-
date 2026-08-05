@@ -23,10 +23,15 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
   final _passwordController = TextEditingController();
   final _phoneController = TextEditingController();
   final _positionController = TextEditingController();
-  final _teamController = TextEditingController();
   final _emailController = TextEditingController();
 
   Role _role = Role.employee;
+
+  /// Null means "no explicit group", which the server resolves to the default
+  /// group's policy. The team label is derived from this server-side, so there
+  /// is no separate text field for it any more.
+  WorkGroup? _group;
+
   bool _isLoading = false;
   String? _errorText;
 
@@ -37,7 +42,6 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
     _passwordController.dispose();
     _phoneController.dispose();
     _positionController.dispose();
-    _teamController.dispose();
     _emailController.dispose();
     super.dispose();
   }
@@ -74,7 +78,9 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
         email: _emailController.text.trim(),
         phone: _phoneController.text.trim(),
         position: _positionController.text.trim(),
-        team: _teamController.text.trim(),
+        // No `team`: the server derives the label from the group and ignores a
+        // submitted one, so sending both could only ever disagree.
+        groupId: _group?.id,
       );
 
       if (!mounted) return;
@@ -182,10 +188,12 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
                 prefixIcon: Icons.work_outline,
               ),
               const SizedBox(height: AppSpace.lg),
-              AzField(
-                controller: _teamController,
-                label: 'Nhóm',
-                prefixIcon: Icons.groups,
+              // A closed list, not a text box. The group decides which policy
+              // judges this person, so it is not a label to be typed -- and
+              // typing it is how v1 ended up with six spellings for three teams.
+              GroupPicker(
+                enabled: !_isLoading,
+                onChanged: (group) => _group = group,
               ),
             ],
           ),
@@ -218,11 +226,12 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
   /// The role is the whole authorisation model now, so it is set here explicitly
   /// rather than inferred from the login name.
   ///
-  /// Only an admin may create an admin. The server does NOT enforce this on
-  /// creation -- it takes whatever role the body names -- which means an HR
-  /// account could otherwise mint an admin and sign in as it, going around the
-  /// rule that only an admin may change a role. Not offering it here is a
-  /// courtesy, not a control; the server still needs the same check.
+  /// Only an admin may create an admin, and the server enforces it: `create()`
+  /// refuses a role above the caller's own with a 403. Until it did, an HR
+  /// account could mint an admin and sign in as it, walking around the rule that
+  /// only an admin may change a role. Hiding the option here is still only a
+  /// courtesy -- the request can be made without the app -- but it is now a
+  /// courtesy backed by a control rather than standing in for one.
   ///
   /// The list is rebuilt on every build so the gate reads the live session.
   /// Hoisting it into a constant or an initState field would hand HR the admin

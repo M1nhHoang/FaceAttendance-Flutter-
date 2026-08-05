@@ -36,14 +36,45 @@ class _CheckinPageState extends State<CheckinPage> {
   /// null and the zero are two different holes and both have to be plugged.
   static const int _fallbackTargetMinutes = 480;
 
-  /// What the v1 `LayoutBuilder` always resolved to. It asked for 30% of
-  /// `constraints.maxHeight` inside a scroll view, so the height was infinite and
-  /// the clamp ceiling won every time; spelled as the literal it was, because the
-  /// 30% branch would come alive the moment anything bounded this card.
-  static const double _listMaxHeight = 200;
-  static const double _listMaxHeightTablet = 350;
-
   static const double _checkThumbSize = 32;
+
+  /// One row of the check list: the thumbnail plus its symmetric padding.
+  /// Nothing else in the row is taller -- an 18pt figure at 1.2 line height is
+  /// 21.6, and the dense chips are shorter than that.
+  static const double _checkRowHeight = _checkThumbSize + AppSpace.xs * 2;
+
+  /// Everything in the card except the list: the clock block, the presence bar,
+  /// the two day ends, the divider, the status line and the card's own padding.
+  /// Measured at 338 on the tablet layout and rounded up, because the list is
+  /// sized by subtracting this from the viewport -- so guessing high only costs
+  /// a few pixels of list, while guessing low is the original defect back again.
+  static const double _cardFixedHeight = 340;
+
+  /// Never shrink the list below this, however short the screen. Under it the
+  /// card is allowed to outgrow the viewport and the page scrolls, which is the
+  /// right trade on a small handset: three visible checks beats a list too short
+  /// to read.
+  static const double _listMinHeight = _checkRowHeight * 3;
+
+  /// The list takes whatever the card does not.
+  ///
+  /// It used to be a flat 350 on tablet, which is 8.75 rows and, more to the
+  /// point, unrelated to the height actually available. On this tablet that made
+  /// the card taller than its viewport, so the card's final row and rounded
+  /// bottom edge were cut off exactly where the action button begins -- which
+  /// read as the button being drawn over the list. Sizing it to 7 rows instead
+  /// fixed the overlap but left the card 45pt short of the viewport, and the
+  /// slack showed up as a gap above the button.
+  ///
+  /// Deriving it removes both failures at once, on any screen: the card ends up
+  /// exactly as tall as the space it is given, so the only distance left between
+  /// it and the button is the padding that is meant to be there. A row left half
+  /// visible at the bottom is ordinary scroll affordance -- the defect was never
+  /// a clipped row, it was a clipped card.
+  static double _listHeightFor(double viewportHeight) {
+    final available = viewportHeight - AppSpace.xl * 2 - _cardFixedHeight;
+    return available < _listMinHeight ? _listMinHeight : available;
+  }
 
   /// Digits only -- Outfit carries no Vietnamese diacritics. The spaced
   /// separators are the design's, and are the shape [_noTime] stands in for.
@@ -204,22 +235,33 @@ class _CheckinPageState extends State<CheckinPage> {
             children: [
               _header(isTablet, gutter, insets.top),
               Expanded(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(
-                    gutter,
-                    AppSpace.xl,
-                    gutter,
-                    AppSpace.xl,
+                // The list is sized from this viewport, so the card ends up
+                // exactly as tall as the space between the header and the
+                // button. Without the measurement the card was either taller
+                // than the viewport -- clipping its own bottom edge under the
+                // button -- or shorter, leaving a gap that read as a mistake.
+                child: LayoutBuilder(
+                  builder: (context, constraints) => SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(
+                      gutter,
+                      AppSpace.xl,
+                      gutter,
+                      AppSpace.xl,
+                    ),
+                    child: _capped(
+                      _card(isTablet, _listHeightFor(constraints.maxHeight)),
+                    ),
                   ),
-                  // Left unbounded on purpose: the check list below sizes itself
-                  // against a fixed ceiling, not against this viewport.
-                  child: _capped(_card(isTablet)),
                 ),
               ),
               Padding(
+                // A top gap, not zero. The scroll view above ends flush against
+                // this button, so whatever the fold cut in half appeared to be
+                // underneath it. The gap is what says "there is more list above,
+                // scroll it" rather than "the button is covering something".
                 padding: EdgeInsets.fromLTRB(
                   gutter,
-                  0,
+                  AppSpace.lg,
                   gutter,
                   insets.bottom + AppSpace.lg,
                 ),
@@ -317,7 +359,7 @@ class _CheckinPageState extends State<CheckinPage> {
     );
   }
 
-  Widget _card(bool isTablet) {
+  Widget _card(bool isTablet, double listHeight) {
     return AzGlassPanel(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -378,7 +420,7 @@ class _CheckinPageState extends State<CheckinPage> {
           else if (_errorMessage.isNotEmpty)
             AzError(message: _errorMessage, onRetry: _load, compact: true)
           else
-            _checkList(isTablet),
+            _checkList(listHeight),
         ],
       ),
     );
@@ -469,7 +511,6 @@ class _CheckinPageState extends State<CheckinPage> {
     if (day == null) return const SizedBox.shrink();
 
     final expected = day.expectedStart;
-    final (tone, icon) = _statusStyle(day.status);
 
     return Column(
       children: [
@@ -478,11 +519,16 @@ class _CheckinPageState extends State<CheckinPage> {
           spacing: AppSpace.sm,
           runSpacing: AppSpace.xs,
           children: [
-            // PresenceStatus.unknown has an empty label by design -- the server
-            // declining to characterise the day. Guarded here as well as inside
-            // AzChip, so the Wrap does not lay out spacing around nothing.
-            if (day.status.label.isNotEmpty)
-              AzChip(label: day.status.label, tone: tone, icon: icon),
+            // `day.status` is deliberately not shown. The server derives it from
+            // the number of checks alone -- one is `working`, two or more is
+            // `stepped_out` -- so anybody who passed the camera twice was told
+            // they had left, whether or not they had. Counting arrivals and
+            // departures alternately instead would be worse: v2 records no
+            // direction precisely because a single stray check would then flip
+            // the rest of the day, and the live data already carries five checks
+            // inside seven minutes. What is left here is only what the checks
+            // themselves prove.
+            //
             // Stated as unknown, deliberately. One check means the departure was
             // never recorded; showing the arrival time twice would invent one.
             if (day.departureUnknown)
@@ -504,17 +550,9 @@ class _CheckinPageState extends State<CheckinPage> {
     );
   }
 
-  static (AzTone, IconData) _statusStyle(PresenceStatus status) =>
-      switch (status) {
-        PresenceStatus.notStarted => (AzTone.unknown, Icons.schedule),
-        PresenceStatus.working => (AzTone.success, Icons.timelapse),
-        PresenceStatus.steppedOut => (AzTone.info, Icons.logout),
-        PresenceStatus.unknown => (AzTone.neutral, Icons.help_outline),
-      };
-
   /// The day's checks, earliest first. Replaces v1's shift list: there are no
   /// shifts in v2, only the checks themselves.
-  Widget _checkList(bool isTablet) {
+  Widget _checkList(double maxHeight) {
     final checks = _day?.checks ?? const <TimeCheck>[];
 
     if (checks.isEmpty) {
@@ -526,9 +564,10 @@ class _CheckinPageState extends State<CheckinPage> {
     }
 
     return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: isTablet ? _listMaxHeightTablet : _listMaxHeight,
-      ),
+      // A ceiling, not a height: a day with two checks draws two rows and the
+      // card is simply shorter, rather than padding itself out to the full
+      // space with nothing in it.
+      constraints: BoxConstraints(maxHeight: maxHeight),
       child: Scrollbar(
         controller: _checkListController,
         thumbVisibility: true,

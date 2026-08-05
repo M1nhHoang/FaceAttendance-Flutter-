@@ -5,6 +5,7 @@ import '../login_page/change_password_page.dart';
 import '../widgets/widgets.dart';
 import 'add_users_page.dart';
 import 'create_account_page.dart';
+import 'profile_edit_page.dart';
 
 /// The roster. HR and admin.
 ///
@@ -163,6 +164,18 @@ class _EmployeeListPageState extends State<EmployeeListPage> {
     await Navigator.push(
       context,
       MaterialPageRoute<void>(builder: (_) => AddUserPage(employee)),
+    );
+    await _fetch();
+  }
+
+  /// Refetched unconditionally, not only on a saved edit: the roster row carries
+  /// the name and the team, and both are what this screen sorts and groups by.
+  Future<void> _openProfileEdit(Employee employee) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => ProfileEditPage(employee: employee),
+      ),
     );
     await _fetch();
   }
@@ -476,6 +489,8 @@ class _EmployeeListPageState extends State<EmployeeListPage> {
       icon: const Icon(Icons.more_vert, color: AppColors.inkFaint),
       onSelected: (value) async {
         switch (value) {
+          case 'edit':
+            await _openProfileEdit(employee);
           case 'face':
             await _openFaceEnrolment(employee);
           case 'password':
@@ -494,6 +509,16 @@ class _EmployeeListPageState extends State<EmployeeListPage> {
       // Built on every open, so `_isAdmin` is read then rather than frozen at
       // the time the card was laid out.
       itemBuilder: (context) => [
+        // Open to HR as well as admin: `PATCH /employees/<id>` is a managerial
+        // route, and correcting a phone number or moving somebody between groups
+        // is ordinary HR work. The password and role fields inside it carry
+        // their own separate guards on the server.
+        _action(
+          value: 'edit',
+          icon: Icons.edit_outlined,
+          tone: AppColors.info,
+          label: 'Sửa thông tin',
+        ),
         _action(
           value: 'face',
           icon: Icons.face_retouching_natural,
