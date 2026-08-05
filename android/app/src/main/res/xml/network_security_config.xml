@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android blocks cleartext HTTP by default from targetSdk 28 onward, and this app
+  targets 36. Without this file every request fails with "CLEARTEXT communication
+  not permitted" before it reaches the network, which is a failure the API layer
+  reports as an ordinary connection error - so the symptom is "the server is
+  unreachable", not "the platform refused to send".
+
+  The server speaks plain HTTP, so the exemption is unavoidable today. It is
+  scoped to that one host rather than opened globally: an employee's session
+  token travels in an Authorization header, and on an open exemption any network
+  the handset joins could read it.
+
+  This is a workaround for a missing certificate, not a decision. Put the server
+  behind TLS and this whole file should be deleted.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">171.244.41.218</domain>
+    </domain-config>
+</network-security-config>

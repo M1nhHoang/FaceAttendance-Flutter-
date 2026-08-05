@@ -1,3 +1,8 @@
+// Geometry only. `dart:ui` is not Flutter -- it is where the engine's Rect and
+// Size live, and the station response now carries both, so the models layer can
+// hand a screen a rectangle instead of four loose integers.
+import 'dart:ui' show Rect, Size;
+
 import '../local_time.dart';
 import 'enums.dart';
 import 'json_read.dart';
@@ -200,6 +205,18 @@ class StationFace {
   final double? distance;
   final double? confidence;
 
+  /// The display identity behind the name, so a kiosk can draw a whole card
+  /// rather than a bare string. All nullable: only `employee_code` is required
+  /// of an employee row, and an older server sends none of the three.
+  final String? employeeCode;
+  final String? position;
+  final String? team;
+
+  /// Where this face sat in the uploaded frame, as `[left, top, right, bottom]`
+  /// pixels of the image the SERVER decoded -- see [StationCheckResult.frame].
+  /// Empty when the server did not report one.
+  final List<int> bbox;
+
   /// Present when the face was recognised: what happened to the check.
   final CheckOutcome? outcome;
 
@@ -211,6 +228,10 @@ class StationFace {
     this.fullName,
     this.distance,
     this.confidence,
+    this.employeeCode,
+    this.position,
+    this.team,
+    this.bbox = const [],
     this.outcome,
   });
 
@@ -224,12 +245,33 @@ class StationFace {
       fullName: asStringOrNull(json['full_name']),
       distance: asDoubleOrNull(json['distance']),
       confidence: asDoubleOrNull(json['confidence']),
+      employeeCode: asStringOrNull(json['employee_code']),
+      position: asStringOrNull(json['position']),
+      team: asStringOrNull(json['team']),
+      bbox: asIntList(json['bbox']),
       outcome: recognised ? CheckOutcome.fromJson(json) : null,
     );
   }
 
   /// A face was seen but matched nobody: not enrolled, or not close enough.
   bool get isStranger => !recognised && ignored == null && error == null;
+
+  /// Position and team on one line, the same shape the roster uses.
+  String get subtitle =>
+      [position, team].whereType<String>().join(' · ');
+
+  /// [bbox] as a rectangle, or null when the server sent no usable box. Guarded
+  /// on all four values because a partial list would place a crop at (0,0).
+  Rect? get faceRect {
+    if (bbox.length != 4) return null;
+    final rect = Rect.fromLTRB(
+      bbox[0].toDouble(),
+      bbox[1].toDouble(),
+      bbox[2].toDouble(),
+      bbox[3].toDouble(),
+    );
+    return rect.isEmpty ? null : rect;
+  }
 }
 
 /// The result of one kiosk frame.
@@ -240,6 +282,13 @@ class StationCheckResult {
 
   final List<StationFace> faces;
 
+  /// Size of the image the server decoded, which is the coordinate space every
+  /// [StationFace.bbox] is expressed in. The kiosk detected its own faces in the
+  /// preview stream at a different size, so without this the two sets of boxes
+  /// cannot be compared -- and the crop drawn on the confirmation card would be
+  /// taken from the wrong part of the frame.
+  final Size? frame;
+
   /// Set when the frame contained no face at all. Not an error: an idle camera
   /// pointed at an empty doorway produces this continuously.
   final String? message;
@@ -247,6 +296,7 @@ class StationCheckResult {
   const StationCheckResult({
     required this.faces,
     this.device,
+    this.frame,
     this.message,
   });
 

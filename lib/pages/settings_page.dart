@@ -1,0 +1,206 @@
+import 'package:flutter/material.dart';
+
+import '../api/api.dart';
+import '../config/app_config.dart';
+import '../login_page/login_page.dart';
+import '../widgets/widgets.dart';
+import 'config_time_page.dart';
+import 'station_setup_page.dart';
+
+/// The third tab: who you are, what you can reach, and the way out.
+///
+/// New in this design. v1 had a "Cài đặt" tab that did nothing for an ordinary
+/// employee and opened the policy editor for HR, and put the only sign-out
+/// behind an unlabelled return-arrow in the attendance header -- so the one
+/// control every user needs was the hardest one to find.
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  @override
+  Widget build(BuildContext context) {
+    final me = Session.instance.employee;
+    final role = Session.instance.role;
+
+    return AzPage(
+      title: 'Cài đặt',
+      scrollable: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _profile(me, role),
+          if (role.canManage)
+            AzSection(
+              title: 'Quản trị',
+              padding: EdgeInsets.zero,
+              children: [
+                _row(
+                  icon: Icons.rule_outlined,
+                  title: 'Quy định chấm công',
+                  subtitle: 'Giờ làm, thời gian cho phép, ngày làm việc',
+                  onTap: () => _open(const ConfigTimePage()),
+                ),
+                const Divider(indent: AppSpace.lg + 36),
+                _row(
+                  icon: Icons.devices_other_outlined,
+                  title: 'Thiết bị chấm công',
+                  subtitle: 'Danh sách máy chấm công đã đăng ký',
+                  onTap: () => _open(const ConfigTimePage(initialTab: 1)),
+                ),
+              ],
+            ),
+          // Provisioning is an installer's job, not an employee's. Turning a
+          // handset into a station points it at a shared key and a device code
+          // and takes it out of personal use, so it is offered only to the
+          // roles that manage devices in the first place. The server refuses
+          // an unregistered device either way -- this is the courtesy, not the
+          // control.
+          if (role.canManage)
+            AzSection(
+              title: 'Thiết bị này',
+              padding: EdgeInsets.zero,
+              children: [
+                _row(
+                  icon: Icons.point_of_sale_outlined,
+                  title: 'Chế độ máy chấm công',
+                  subtitle: StationConfig.instance.isProvisioned
+                      ? 'Đã cấu hình · ${StationConfig.instance.deviceCode}'
+                      : 'Biến thiết bị này thành máy chấm công',
+                  onTap: () async {
+                    await _open(const StationSetupPage());
+                    if (mounted) setState(() {});
+                  },
+                ),
+              ],
+            ),
+          const SizedBox(height: AppSpace.section),
+          AzButton.secondary(
+            label: 'Đăng xuất',
+            icon: Icons.logout,
+            onPressed: _confirmLogout,
+          ),
+          const SizedBox(height: AppSpace.lg),
+          Center(
+            child: Text(
+              'AZ Vision · phiên bản ${AppConfig.appVersion}',
+              style: AppText.meta,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _profile(Employee? me, Role role) {
+    return AzSection(
+      children: [
+        Row(
+          children: [
+            AzAvatar(
+              employeeId: me?.id,
+              name: me?.displayName ?? '',
+              size: 64,
+            ),
+            const SizedBox(width: AppSpace.lg),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    me?.displayName ?? 'Chưa đăng nhập',
+                    style: AppText.headingSm,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (me != null && me.subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      me.subtitle,
+                      style: AppText.meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                  const SizedBox(height: AppSpace.sm),
+                  Wrap(
+                    spacing: AppSpace.xs,
+                    runSpacing: AppSpace.xs,
+                    children: [
+                      AzChip(label: role.label, tone: AzTone.info),
+                      if (me != null)
+                        AzChip(label: 'Mã: ${me.employeeCode}'),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _row({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    required VoidCallback onTap,
+  }) {
+    return ListTile(
+      onTap: onTap,
+      leading: Container(
+        height: 36,
+        width: 36,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: AppColors.subtle,
+          borderRadius: BorderRadius.circular(AppRadius.xs),
+        ),
+        child: Icon(icon, size: 20, color: AppColors.inkMuted),
+      ),
+      title: Text(title, style: AppText.bodyStrong),
+      subtitle: subtitle == null ? null : Text(subtitle, style: AppText.meta),
+      trailing: const Icon(Icons.chevron_right, color: AppColors.border),
+    );
+  }
+
+  Future<void> _open(Widget page) => Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (_) => page),
+  );
+
+  Future<void> _confirmLogout() async {
+    // Signing out on a shared handset is one tap from the tab bar, and it
+    // discards nothing the server has -- but it does make the next person type
+    // a password, so it asks first.
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Đăng xuất'),
+        content: const Text('Bạn có chắc muốn đăng xuất khỏi thiết bị này?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Huỷ'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+            child: const Text('Đăng xuất'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    await Api.auth.logout();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute<void>(builder: (_) => const LoginPage()),
+      (route) => false,
+    );
+  }
+}

@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui' show Size;
 
 import '../api_client.dart';
 import '../employee_scope.dart';
@@ -36,9 +37,17 @@ class AttendanceEndpoints {
       station: true,
       fields: _coordinateFields(latitude, longitude),
     );
+    final frame = asObject(envelope.meta['frame']);
+    final width = asIntOrNull(frame['width']);
+    final height = asIntOrNull(frame['height']);
     return StationCheckResult(
       faces: envelope.list.map(StationFace.fromJson).toList(),
       device: asStringOrNull(envelope.meta['device']),
+      // Both or neither: half a size cannot place a box, and an older server
+      // sends no frame block at all.
+      frame: width == null || height == null
+          ? null
+          : Size(width.toDouble(), height.toDouble()),
       message: asStringOrNull(envelope.meta['message']),
     );
   }
@@ -121,6 +130,15 @@ class AttendanceEndpoints {
 
   /// The same image for a widget. Send [ApiClient.imageHeaders] with it.
   Uri checkPhotoUrl(int logId) => _client.imageUrl('/checks/$logId/photo');
+
+  /// The enrolled portrait of somebody this kiosk has just clocked in.
+  ///
+  /// `/employees/<id>/face` needs a session and this device has none, so the
+  /// station route stands in for it. The server answers only for people this
+  /// unit checked in within the last few minutes, which is exactly the set the
+  /// confirmation cards on screen are about.
+  Uri stationFaceUrl(int employeeId) =>
+      _client.imageUrl('/checks/station/face/$employeeId');
 
   /// Both coordinates or neither, matching the database constraint. A valid
   /// latitude beside a malformed longitude is not a location.

@@ -1,12 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:geocoding/geocoding.dart';
 import 'package:intl/intl.dart';
 
 import '../api/api.dart';
 import '../widgets/widgets.dart';
-import 'checkin_page.dart';
-import 'config_time_page.dart';
-import 'employee_list_page.dart';
 
 /// History.
 ///
@@ -30,19 +27,41 @@ class LogsPage extends StatefulWidget {
 class _LogsPageState extends State<LogsPage> {
   static const _pageSize = 50;
 
+  /// Pickers and pills. 48 clears the 44pt minimum touch target.
+  static const double _controlHeight = 48;
+
+  /// The evidence thumbnail. One number for the photo, its placeholder and the
+  /// no-photo box, so a row cannot change height as the image lands.
+  static const double _photoSize = 48;
+
+  /// Room under the check list for the manual-check button, which floats above
+  /// the last row rather than after it.
+  static const double _fabClearance = AppSpace.section * 2;
+
   int _tab = 0; // 0 = history, 1 = violations
   String _filterMode = 'month'; // 'date' = facts, 'month' = verdicts
   DateTime _selectedDate = DateTime.now();
   DateTime _selectedMonth = DateTime.now();
 
-  /// HR and above may read the whole roster; an ordinary employee may not, and
-  /// asking would be a 403 rather than an empty list.
-  bool _scopeAll = false;
+  /// Whether this screen is showing the whole roster.
+  ///
+  /// Decided by the role, not by a switch. HR and admin open this screen to see
+  /// the company, so that is what it opens on; an employee may only ever see
+  /// themselves, and asking for more would be a 403 rather than an empty list.
+  /// The switch this replaces defaulted to off, so an admin's first sight of
+  /// history was their OWN attendance -- which for an administrator account is
+  /// usually nothing at all, and reads as the screen being broken.
+  bool get _scopeAll => _canSeeEveryone;
 
   /// Which person the day view is about. Timesheets can span the roster but
   /// `/checks` is per employee -- it refuses `all` -- so a day needs someone.
   int? _focusEmployeeId;
 
+  /// The filter bar now stays mounted while a request runs, where the v1 body was
+  /// replaced wholesale by a spinner. That means the search box no longer clears
+  /// itself on every reload, so the needle needs an owner: without one the field
+  /// would drop its text while `_searchName` kept filtering the list by it.
+  final _searchController = TextEditingController();
   String _searchName = '';
 
   List<TimesheetDay> _days = [];
@@ -60,10 +79,17 @@ class _LogsPageState extends State<LogsPage> {
   int _total = 0;
   bool _isLoading = true;
   String _errorMessage = '';
-  int _currentIndex = 1;
 
   bool get _canSeeEveryone => Session.instance.role.canSeeEveryone;
   bool get _canManage => Session.instance.role.canManage;
+
+  /// Facts for one day, rather than verdicts for a month.
+  bool get _isDayMode => _tab == 0 && _filterMode == 'date';
+
+  /// The manual check is stamped on `_selectedDate`, not on today, so it may only
+  /// be offered where that date is on screen and a person has been chosen.
+  bool get _showManualCheck =>
+      _canManage && _isDayMode && _focusEmployeeId != null;
 
   EmployeeScope get _scope {
     if (_scopeAll && _canSeeEveryone) return EmployeeScope.everyone;
@@ -80,6 +106,12 @@ class _LogsPageState extends State<LogsPage> {
     _focusEmployeeId = Session.instance.employeeId;
     _loadRoster();
     _reload();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadRoster() async {
@@ -288,36 +320,66 @@ class _LogsPageState extends State<LogsPage> {
     }
   }
 
-  Future<String?> _askText(String title, String hint) {
+  /// Three-valued on purpose, and both callers read it differently: null is a
+  /// cancellation, `''` is OK with nothing typed. A manual check accepts the
+  /// empty string as "no note"; an excusal refuses it, because the endpoint
+  /// requires a reason.
+  Future<String?> _askText(String title, String hint) async {
     final controller = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: InputDecoration(hintText: hint),
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(title),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            style: AppText.body,
+            decoration: InputDecoration(hintText: hint),
+          ),
+          actionsPadding: const EdgeInsets.fromLTRB(
+            AppSpace.lg,
+            0,
+            AppSpace.lg,
+            AppSpace.lg,
+          ),
+          actions: [
+            AzLink(
+              label: 'Huỷ',
+              color: AppColors.inkMuted,
+              onPressed: () => Navigator.pop(dialogContext),
+            ),
+            AzButton(
+              label: 'OK',
+              expand: false,
+              onPressed: () =>
+                  Navigator.pop(dialogContext, controller.text.trim()),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Huỷ'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      controller.dispose();
+    }
   }
 
   void _toast(String message, bool good) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message),
-        backgroundColor: good ? Colors.green : Colors.red,
+        // The icon carries the outcome alongside the colour: green and red on
+        // their own say nothing to a colour-blind reader.
+        content: Row(
+          children: [
+            Icon(
+              good ? Icons.check_circle_outline : Icons.error_outline,
+              size: 20,
+              color: AppColors.onBrand,
+            ),
+            const SizedBox(width: AppSpace.sm),
+            Expanded(child: Text(message)),
+          ],
+        ),
+        backgroundColor: good ? AppColors.success : AppColors.danger,
         duration: const Duration(seconds: 3),
       ),
     );
@@ -357,556 +419,857 @@ class _LogsPageState extends State<LogsPage> {
   }
 
   Widget _buildFilterBar() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              if (_tab == 0)
-                DropdownButton<String>(
-                  value: _filterMode,
-                  isDense: true,
-                  style: const TextStyle(fontSize: 12, color: Colors.black),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'month',
-                      child: Text('🗓️ Theo tháng', style: TextStyle(fontSize: 12)),
-                    ),
-                    DropdownMenuItem(
-                      value: 'date',
-                      child: Text('📅 Theo ngày', style: TextStyle(fontSize: 12)),
-                    ),
-                  ],
-                  onChanged: (value) {
-                    if (value == null) return;
-                    setState(() {
-                      _filterMode = value;
-                      _offset = 0;
-                    });
-                    _reload();
-                  },
-                ),
-              const SizedBox(width: 8),
-              if (_tab == 0 && _filterMode == 'date')
-                TextButton.icon(
-                  onPressed: _pickDate,
-                  icon: const Icon(Icons.calendar_today, size: 14),
-                  label: Text(
-                    DateFormat('dd/MM/yyyy').format(_selectedDate),
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                )
-              else
-                TextButton.icon(
-                  onPressed: _pickMonth,
-                  icon: const Icon(Icons.calendar_month, size: 16),
-                  label: Text(
-                    DateFormat('MM/yyyy').format(_selectedMonth),
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ),
-              const Spacer(),
-              if (_canSeeEveryone && !(_tab == 0 && _filterMode == 'date'))
-                Row(
-                  children: [
-                    const Text('Cả công ty', style: TextStyle(fontSize: 12)),
-                    Switch(
-                      value: _scopeAll,
-                      onChanged: (value) {
-                        setState(() {
-                          _scopeAll = value;
-                          _offset = 0;
-                        });
-                        _reload();
-                      },
-                    ),
-                  ],
-                ),
-            ],
-          ),
-          // Whose day. `/checks` is per employee, so this is a choice and not a
-          // filter that can be left off.
-          if (_canSeeEveryone && _tab == 0 && _filterMode == 'date')
-            DropdownButton<int>(
-              value: _focusEmployeeId,
-              isExpanded: true,
-              hint: const Text('Chọn nhân viên'),
-              items: [
-                for (final entry in _roster.entries)
-                  DropdownMenuItem(value: entry.key, child: Text(entry.value)),
-              ],
-              onChanged: (value) {
-                setState(() => _focusEmployeeId = value);
-                _reload();
-              },
-            ),
-          if (_scopeAll && _canSeeEveryone)
-            TextField(
-              onChanged: (value) => setState(() => _searchName = value),
-              style: const TextStyle(fontSize: 13),
-              decoration: const InputDecoration(
-                labelText: '🔍 Tìm theo tên',
-                labelStyle: TextStyle(fontSize: 12, color: Colors.grey),
-                isDense: true,
-                border: OutlineInputBorder(borderSide: BorderSide.none),
-              ),
-            ),
-          if (_tab == 1)
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButton<ViolationKind?>(
-                    value: _violationKind,
-                    isExpanded: true,
-                    items: const [
-                      DropdownMenuItem(value: null, child: Text('Tất cả vi phạm')),
-                      DropdownMenuItem(
-                        value: ViolationKind.late,
-                        child: Text('Đi muộn'),
-                      ),
-                      DropdownMenuItem(
-                        value: ViolationKind.early,
-                        child: Text('Về sớm'),
-                      ),
-                      DropdownMenuItem(
-                        value: ViolationKind.missing,
-                        child: Text('Thiếu lượt chấm / vắng'),
-                      ),
-                    ],
-                    onChanged: (value) {
-                      setState(() => _violationKind = value);
-                      _reload();
-                    },
-                  ),
-                ),
-              ],
-            ),
-        ],
-      ),
-    );
-  }
+    // `/checks` refuses `employee_id=all`, so day mode still needs a person
+    // chosen; the roster picker is how a manager does that.
+    final showRoster = _canSeeEveryone && _isDayMode;
+    final showSearch = _scopeAll && _canSeeEveryone;
 
-  /// One closed day: the facts, then the verdict on each axis.
-  Widget _buildDayCard(TimesheetDay day) {
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.grey.shade300),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    DateFormat('EEE dd/MM/yyyy').format(day.workDate),
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-                if (_scopeAll)
-                  Text(
-                    _nameOf(day.employeeId),
-                    style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
-                  ),
-                if (_canManage && day.employeeId != Session.instance.employeeId)
-                  PopupMenuButton<String>(
-                    onSelected: (value) {
-                      if (value == 'excuse') _toggleExcuse(day);
-                    },
-                    itemBuilder: (context) => [
-                      PopupMenuItem(
-                        value: 'excuse',
-                        child: Text(
-                          day.isExcused ? 'Bỏ miễn trừ' : 'Miễn trừ ngày này',
-                        ),
-                      ),
-                    ],
-                    child: const Icon(Icons.more_vert, size: 20),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                const Icon(Icons.login, size: 14, color: Colors.green),
-                const SizedBox(width: 4),
-                Text(_hm(day.firstCheck)),
-                const SizedBox(width: 16),
-                const Icon(Icons.logout, size: 14, color: Colors.red),
-                const SizedBox(width: 4),
-                Text(_hm(day.lastCheck)),
-                const Spacer(),
-                // Rendered as unknown when the departure was never recorded, not
-                // as 00:00 -- the null is the information.
-                Text(
-                  'Tổng ${formatMinutes(day.workedMinutes)}',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: day.workedMinutesKnown
-                        ? Colors.black87
-                        : Colors.deepOrange,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            PenaltyBadges(day: day),
-            if (day.excuseReason != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Miễn trừ: ${day.excuseReason}',
-                style: TextStyle(fontSize: 12, color: Colors.blue.shade700),
-              ),
-            ],
-            if (day.sourceMismatch) ...[
-              const SizedBox(height: 4),
-              Text(
-                'Vào ${day.firstSource?.label} · Ra ${day.lastSource?.label}',
-                style: TextStyle(fontSize: 12, color: Colors.orange.shade800),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// One check. Facts only: time, source, evidence.
-  Widget _buildCheckCard(TimeCheck check, {required bool isFirst, required bool isLast}) {
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.grey.shade300),
-      ),
-      child: ListTile(
-        leading: check.hasPhoto
-            ? AuthImage.check(check.id, size: 48)
-            : const Icon(Icons.face, size: 44, color: Colors.grey),
-        title: Text(
-          DateFormat('HH:mm:ss').format(check.loggedAt),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SourceChip(check.source),
-            if (check.hasCoordinates)
-              Text(
-                '📍 ${check.latitude!.toStringAsFixed(5)}, ${check.longitude!.toStringAsFixed(5)}',
-                style: const TextStyle(fontSize: 12),
-              ),
-            if (check.matchScore != null)
-              Text(
-                'Độ khớp ${(check.matchScore! * 100).toStringAsFixed(0)}%',
-                style: const TextStyle(fontSize: 12),
-              ),
-          ],
-        ),
-        trailing: isFirst
-            ? const Text('Vào', style: TextStyle(color: Colors.green))
-            : isLast
-                ? const Text('Ra', style: TextStyle(color: Colors.red))
-                : null,
-      ),
-    );
-  }
-
-  Widget _buildAllowanceCard() {
-    final usage = _allowance;
-    if (usage == null) return const SizedBox.shrink();
-
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      color: Colors.indigo.shade50,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            _counter('Muộn đã dùng', '${usage.lateUsed}/${usage.lateTotal}',
-                usage.lateExhausted),
-            _counter('Về sớm đã dùng', '${usage.earlyUsed}/${usage.earlyTotal}',
-                usage.earlyExhausted),
-            _counter('Vi phạm', '${usage.violations}', usage.violations > 0),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _counter(String label, String value, bool warn) => Column(
-        children: [
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: warn ? Colors.red : Colors.indigo,
-            ),
-          ),
-          Text(label, style: const TextStyle(fontSize: 11)),
-        ],
-      );
-
-  String _hm(DateTime? moment) =>
-      moment == null ? '--:--' : DateFormat('HH:mm').format(moment);
-
-  Widget _buildBody() {
-    if (_isLoading) return const Center(child: CircularProgressIndicator());
-    if (_errorMessage.isNotEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(_errorMessage, style: const TextStyle(color: Colors.red)),
-            TextButton(onPressed: _reload, child: const Text('Thử lại')),
-          ],
-        ),
-      );
-    }
-
-    if (_tab == 1) {
-      final rows = _applySearch(_violations);
-      return Column(
-        children: [
-          _buildFilterBar(),
-          _buildAllowanceCard(),
-          Expanded(
-            child: rows.isEmpty
-                ? const Center(child: Text('Không có vi phạm trong tháng này'))
-                : ListView.builder(
-                    itemCount: rows.length,
-                    itemBuilder: (context, i) => _buildDayCard(rows[i]),
-                  ),
-          ),
-        ],
-      );
-    }
-
-    if (_filterMode == 'date') {
-      final day = _day;
-      final checks = day?.checks ?? const <TimeCheck>[];
-      return Column(
-        children: [
-          _buildFilterBar(),
-          if (day != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Row(
-                children: [
-                  Text(day.status.label,
-                      style: const TextStyle(fontWeight: FontWeight.w600)),
-                  const Spacer(),
-                  Text('${day.checkCount} lượt · ${formatMinutes(day.minutesSoFar)}'),
-                ],
-              ),
-            ),
-          Expanded(
-            child: checks.isEmpty
-                ? const Center(child: Text('Ngày này không có lượt chấm nào'))
-                : ListView.builder(
-                    itemCount: checks.length,
-                    itemBuilder: (context, i) => _buildCheckCard(
-                      checks[i],
-                      isFirst: i == 0,
-                      isLast: i == checks.length - 1 && checks.length > 1,
-                    ),
-                  ),
-          ),
-        ],
-      );
-    }
-
-    final rows = _applySearch(_days);
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildFilterBar(),
-        Expanded(
-          child: rows.isEmpty
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'Chưa có ngày nào được chốt trong tháng này.\n'
-                      'Một ngày chỉ có kết luận sau khi đã kết thúc.',
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                )
-              : ListView.builder(
-                  itemCount: rows.length,
-                  itemBuilder: (context, i) => _buildDayCard(rows[i]),
-                ),
-        ),
-        // Offset paging, matching what the server reports. There is no page
-        // number to keep in step.
-        if (_total > _pageSize)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                IconButton(
-                  icon: const Icon(Icons.arrow_back_ios, size: 16),
-                  onPressed: _offset == 0
-                      ? null
-                      : () {
-                          setState(() => _offset =
-                              (_offset - _pageSize).clamp(0, _total));
-                          _reload();
-                        },
-                ),
-                Text('${_offset + 1}–${_offset + rows.length} / $_total'),
-                IconButton(
-                  icon: const Icon(Icons.arrow_forward_ios, size: 16),
-                  onPressed: _offset + _pageSize >= _total
-                      ? null
-                      : () {
-                          setState(() => _offset += _pageSize);
-                          _reload();
-                        },
-                ),
-              ],
-            ),
+        if (_tab == 0) ...[
+          _AzSegmented(
+            labels: const ['Theo tháng', 'Theo ngày'],
+            selected: _filterMode == 'month' ? 0 : 1,
+            onChanged: (index) {
+              setState(() {
+                _filterMode = index == 0 ? 'month' : 'date';
+                _offset = 0;
+              });
+              _reload();
+            },
           ),
+          const SizedBox(height: AppSpace.sm),
+        ],
+        Row(
+          children: [
+            Expanded(
+              child: _isDayMode
+                  ? _periodPill(
+                      icon: Icons.calendar_today_outlined,
+                      label: DateFormat('dd/MM/yyyy').format(_selectedDate),
+                      tooltip: 'Chọn ngày',
+                      onTap: _pickDate,
+                    )
+                  : _periodPill(
+                      icon: Icons.calendar_month_outlined,
+                      label: DateFormat('MM/yyyy').format(_selectedMonth),
+                      tooltip: 'Chọn tháng',
+                      onTap: _pickMonth,
+                    ),
+            ),
+            // No scope switch. Who this screen is about follows from who is
+            // reading it -- see [_scopeAll].
+          ],
+        ),
+        // Whose day. `/checks` is per employee, so this is a choice and not a
+        // filter that can be left off.
+        if (showRoster) ...[
+          const SizedBox(height: AppSpace.sm),
+          _rosterPicker(),
+        ],
+        if (showSearch) ...[
+          const SizedBox(height: AppSpace.sm),
+          AzField(
+            controller: _searchController,
+            label: 'Tìm theo tên',
+            prefixIcon: Icons.search,
+            onChanged: (value) => setState(() => _searchName = value),
+            suffix: _searchName.isEmpty
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.close, size: 20),
+                    tooltip: 'Xoá tìm kiếm',
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => _searchName = '');
+                    },
+                  ),
+          ),
+        ],
+        if (_tab == 1) ...[
+          const SizedBox(height: AppSpace.sm),
+          _kindPicker(),
+        ],
+        const SizedBox(height: AppSpace.md),
       ],
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    SystemChrome.setSystemUIOverlayStyle(
-      const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-      ),
-    );
-
-    final showManualCheck =
-        _canManage && _tab == 0 && _filterMode == 'date' && _focusEmployeeId != null;
-
-    return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        backgroundColor: Colors.purple.shade100,
-        elevation: 0,
-        centerTitle: true,
-        title: SegmentedButton<int>(
-          segments: const [
-            ButtonSegment(value: 0, label: Text('Lịch sử')),
-            ButtonSegment(value: 1, label: Text('Vi phạm')),
-          ],
-          selected: {_tab},
-          showSelectedIcon: false,
-          onSelectionChanged: (selection) {
-            setState(() {
-              _tab = selection.first;
-              _offset = 0;
-            });
-            _reload();
-          },
-        ),
-        actions: [
-          if (_canManage)
-            PopupMenuButton<String>(
-              icon: const Icon(Icons.more_vert),
-              onSelected: (value) {
-                if (value == 'close') _closeDays(catchUp: false);
-                if (value == 'catchup') _closeDays(catchUp: true);
-              },
-              itemBuilder: (context) => [
-                const PopupMenuItem(
-                  value: 'close',
-                  child: Text('Chốt ngày đang chọn'),
+  Widget _periodPill({
+    required IconData icon,
+    required String label,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    final radius = BorderRadius.circular(AppRadius.pill);
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: AppColors.surface,
+        borderRadius: radius,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: radius,
+          child: Container(
+            height: _controlHeight,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg),
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Row(
+              children: [
+                Icon(icon, size: 18, color: AppColors.inkMuted),
+                const SizedBox(width: AppSpace.sm),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: AppText.body,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-                const PopupMenuItem(
-                  value: 'catchup',
-                  child: Text('Chốt bù các ngày còn thiếu'),
+                const Icon(
+                  Icons.expand_more,
+                  size: 20,
+                  color: AppColors.inkFaint,
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pickerShell({required Widget child}) => Container(
+    height: _controlHeight,
+    padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg),
+    decoration: BoxDecoration(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(AppRadius.lg),
+      border: Border.all(color: AppColors.border),
+    ),
+    child: DropdownButtonHideUnderline(child: child),
+  );
+
+  Widget _rosterPicker() {
+    // `_focusEmployeeId` can name somebody the roster does not hold: the fetch is
+    // capped at 500 rows, leaves out inactive people and swallows its own error.
+    // A DropdownButton asserts when its value matches no item, so the picker
+    // falls back to the hint -- the query still goes out for the real id.
+    final shown = _roster.containsKey(_focusEmployeeId) ? _focusEmployeeId : null;
+
+    return _pickerShell(
+      child: DropdownButton<int>(
+        value: shown,
+        isExpanded: true,
+        hint: Text(
+          'Chọn nhân viên',
+          style: AppText.body.copyWith(color: AppColors.inkFaint),
+        ),
+        icon: const Icon(Icons.expand_more, size: 20, color: AppColors.inkFaint),
+        style: AppText.body,
+        dropdownColor: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        items: [
+          for (final entry in _roster.entries)
+            DropdownMenuItem(
+              value: entry.key,
+              child: Text(entry.value, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (value) {
+          setState(() => _focusEmployeeId = value);
+          _reload();
+        },
+      ),
+    );
+  }
+
+  Widget _kindPicker() => _pickerShell(
+    child: DropdownButton<ViolationKind?>(
+      value: _violationKind,
+      isExpanded: true,
+      icon: const Icon(Icons.expand_more, size: 20, color: AppColors.inkFaint),
+      style: AppText.body,
+      dropdownColor: AppColors.surface,
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      items: const [
+        DropdownMenuItem(value: null, child: Text('Tất cả vi phạm')),
+        DropdownMenuItem(value: ViolationKind.late, child: Text('Đi muộn')),
+        DropdownMenuItem(value: ViolationKind.early, child: Text('Về sớm')),
+        DropdownMenuItem(
+          value: ViolationKind.missing,
+          child: Text('Thiếu lượt chấm / vắng'),
+        ),
+      ],
+      onChanged: (value) {
+        setState(() => _violationKind = value);
+        _reload();
+      },
+    ),
+  );
+
+  /// One closed day: the facts, then the verdict on each axis.
+  Widget _buildDayCard(TimesheetDay day) {
+    final isTablet = AppBreakpoint.isTablet(context);
+
+    return AzSection(
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          DateFormat('EEE dd/MM/yyyy').format(day.workDate),
+                          style: AppText.scaled(AppText.bodyStrong, isTablet),
+                        ),
+                      ),
+                      // Says the one thing about the day a reader can act on.
+                      // Whether the closing job has reached it is the server's
+                      // business; what the person wants to know is that no
+                      // departure has been recorded — the same fact, in the same
+                      // words, that the attendance screen already uses. A day
+                      // still in progress shows this and then loses it, which is
+                      // exactly what happens.
+                      if (day.lastCheck == null) ...[
+                        const SizedBox(width: AppSpace.sm),
+                        const AzChip(
+                          label: 'Chưa có lượt chấm ra',
+                          tone: AzTone.warning,
+                          icon: Icons.pending_outlined,
+                          dense: true,
+                        ),
+                      ],
+                    ],
+                  ),
+                  // Keyed off `_scopeAll` rather than `_scope.isEveryone`, as it
+                  // always was: a roster view is what makes the name worth room.
+                  if (_scopeAll)
+                    Text(
+                      _nameOf(day.employeeId),
+                      style: AppText.meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
+              ),
+            ),
+            if (_canManage && day.employeeId != Session.instance.employeeId)
+              PopupMenuButton<String>(
+                tooltip: 'Tuỳ chọn ngày',
+                padding: EdgeInsets.zero,
+                iconSize: 20,
+                icon: const Icon(Icons.more_vert, color: AppColors.inkFaint),
+                onSelected: (value) {
+                  if (value == 'excuse') _toggleExcuse(day);
+                },
+                itemBuilder: (context) => [
+                  PopupMenuItem(
+                    value: 'excuse',
+                    child: _menuRow(
+                      day.isExcused ? Icons.undo : Icons.verified_outlined,
+                      day.isExcused ? 'Bỏ miễn trừ' : 'Miễn trừ ngày này',
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpace.sm),
+        // A Wrap, not a Row: at the 1.3x text scale the app allows, the two
+        // times and the total no longer share a 320pt line, and a Row would
+        // throw rather than reflow. The total drops to its own line instead.
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AppSpace.lg,
+          runSpacing: AppSpace.xs,
+          children: [
+            // Arrival and departure stay one unit: they are read as a pair.
+            //
+            // A day with no departure prints no departure. It used to show a
+            // dash and a 'Tổng chưa rõ', which is two pieces of furniture
+            // saying the same nothing -- and on today's row, which is every
+            // row somebody actually looks at, it made a working day look
+            // broken. The chip beside the date already states the fact.
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.login, size: 16, color: AppColors.success),
+                const SizedBox(width: AppSpace.xs),
+                _clock(day.firstCheck),
+                if (day.lastCheck != null) ...[
+                  const SizedBox(width: AppSpace.lg),
+                  const Icon(Icons.logout, size: 16, color: AppColors.danger),
+                  const SizedBox(width: AppSpace.xs),
+                  _clock(day.lastCheck),
+                ],
+              ],
+            ),
+            if (day.workedMinutesKnown)
+              Text(
+                'Tổng ${formatMinutes(day.workedMinutes)}',
+                style: AppText.bodyStrong,
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpace.md),
+        PenaltyBadges(day: day),
+        if (day.excuseReason != null) ...[
+          const SizedBox(height: AppSpace.sm),
+          Text(
+            'Miễn trừ: ${day.excuseReason}',
+            style: AppText.meta.copyWith(color: AppColors.info),
+          ),
+        ],
+        if (day.sourceMismatch) ...[
+          const SizedBox(height: AppSpace.xs),
+          Text(
+            'Vào ${day.firstSource?.label} · Ra ${day.lastSource?.label}',
+            style: AppText.meta.copyWith(color: AppColors.warning),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// One check. Facts only: time, source, evidence.
+  Widget _buildCheckCard(
+    TimeCheck check, {
+    required bool isFirst,
+    required bool isLast,
+  }) {
+    final isTablet = AppBreakpoint.isTablet(context);
+
+    return AzSection(
+      padding: const EdgeInsets.all(AppSpace.md),
+      children: [
+        Row(
+          children: [
+            // The photo endpoint needs the Bearer header, so this stays an
+            // AuthImage. Its `size` also drives the spinner and the fallback, so
+            // the row keeps one height from placeholder to loaded image.
+            if (check.hasPhoto)
+              AuthImage.check(check.id, size: _photoSize)
+            else
+              _noPhoto(),
+            const SizedBox(width: AppSpace.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    DateFormat('HH:mm:ss').format(check.loggedAt),
+                    style: AppText.scaled(AppText.figureSm, isTablet),
+                  ),
+                  const SizedBox(height: AppSpace.xs),
+                  SourceChip(check.source),
+                  if (check.hasCoordinates) ...[
+                    const SizedBox(height: AppSpace.xs),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.place_outlined,
+                          size: 14,
+                          color: AppColors.inkFaint,
+                        ),
+                        const SizedBox(width: AppSpace.xs),
+                        Flexible(
+                          child: _CheckAddress(
+                            latitude: check.latitude!,
+                            longitude: check.longitude!,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (check.matchScore != null) ...[
+                    const SizedBox(height: AppSpace.xs),
+                    Text(
+                      'Độ khớp ${(check.matchScore! * 100).toStringAsFixed(0)}%',
+                      style: AppText.meta,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            // A day with exactly one check gets 'Vào' and no 'Ra': the departure
+            // is genuinely unknown, not equal to the arrival.
+            if (isFirst)
+              const AzChip(label: 'Vào', tone: AzTone.success, icon: Icons.login)
+            else if (isLast)
+              const AzChip(label: 'Ra', tone: AzTone.danger, icon: Icons.logout),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _noPhoto() => Container(
+    width: _photoSize,
+    height: _photoSize,
+    alignment: Alignment.center,
+    decoration: const BoxDecoration(
+      color: AppColors.subtle,
+      shape: BoxShape.circle,
+    ),
+    child: const Icon(Icons.face, size: 24, color: AppColors.inkFaint),
+  );
+
+  Widget _buildAllowanceCard() {
+    final usage = _allowance;
+    // Null whenever the scope is the whole company -- allowances are per person,
+    // so the request is not even sent.
+    if (usage == null) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpace.md),
+      child: AzSection(
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: AzStat(
+                  label: 'Muộn đã dùng',
+                  value: '${usage.lateUsed}/${usage.lateTotal}',
+                  tone: usage.lateExhausted ? AzTone.danger : AzTone.neutral,
+                ),
+              ),
+              Expanded(
+                child: AzStat(
+                  label: 'Về sớm đã dùng',
+                  value: '${usage.earlyUsed}/${usage.earlyTotal}',
+                  tone: usage.earlyExhausted ? AzTone.danger : AzTone.neutral,
+                ),
+              ),
+              Expanded(
+                child: AzStat(
+                  label: 'Vi phạm',
+                  value: '${usage.violations}',
+                  tone: usage.violations > 0 ? AzTone.danger : AzTone.neutral,
+                ),
+              ),
+            ],
+          ),
         ],
       ),
-      body: SafeArea(child: _buildBody()),
-      floatingActionButton: showManualCheck
+    );
+  }
+
+  /// Presence, never a verdict: `/checks` does not judge.
+  Widget _buildDayHeader(DaySummary day) {
+    final (tone, icon) = switch (day.status) {
+      PresenceStatus.notStarted => (AzTone.unknown, Icons.schedule),
+      PresenceStatus.working => (AzTone.success, Icons.work_outline),
+      PresenceStatus.steppedOut => (AzTone.info, Icons.logout),
+      PresenceStatus.unknown => (AzTone.neutral, Icons.help_outline),
+    };
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpace.md),
+      // Wrap rather than Row + Spacer: at the 1.3x text scale the app allows,
+      // a chip and the counts together are wider than a 320pt handset, and a
+      // Row would overflow rather than drop the counts to a second line.
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: AppSpace.lg,
+        runSpacing: AppSpace.xs,
+        children: [
+          AzChip(label: day.status.label, tone: tone, icon: icon),
+          Text(
+            '${day.checkCount} lượt · ${formatMinutes(day.minutesSoFar)}',
+            style: AppText.labelStrong.copyWith(color: AppColors.inkMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Offset paging, matching what the server reports. There is no page number to
+  /// keep in step.
+  Widget _buildPager(int shown) {
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpace.sm),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          IconButton(
+            tooltip: 'Trang trước',
+            icon: const Icon(Icons.chevron_left),
+            onPressed: _offset == 0
+                ? null
+                : () {
+                    setState(
+                      () => _offset = (_offset - _pageSize).clamp(0, _total),
+                    );
+                    _reload();
+                  },
+          ),
+          // `shown` is what the name filter left while `_total` is the server's
+          // unfiltered count, so the range overstates during a search. Left as it
+          // was: the two numbers answer different questions.
+          Text('${_offset + 1}–${_offset + shown} / $_total',
+              style: AppText.meta),
+          IconButton(
+            tooltip: 'Trang sau',
+            icon: const Icon(Icons.chevron_right),
+            onPressed: _offset + _pageSize >= _total
+                ? null
+                : () {
+                    setState(() => _offset += _pageSize);
+                    _reload();
+                  },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _menuRow(IconData icon, String label, [String? detail]) {
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: AppColors.inkMuted),
+        const SizedBox(width: AppSpace.md),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label, style: AppText.body),
+            if (detail != null) Text(detail, style: AppText.meta),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _closeMenu() {
+    return PopupMenuButton<String>(
+      tooltip: 'Chốt công',
+      icon: const Icon(Icons.more_vert),
+      onSelected: (value) {
+        if (value == 'close') _closeDays(catchUp: false);
+        if (value == 'catchup') _closeDays(catchUp: true);
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: 'close',
+          // Both writes fire without a confirmation, and this menu is also open
+          // in month mode and on the violations tab -- where `_selectedDate` is
+          // on screen nowhere else. So the item names the day it will close.
+          child: _menuRow(
+            Icons.event_available_outlined,
+            'Chốt ngày đang chọn',
+            DateFormat('dd/MM/yyyy').format(_selectedDate),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'catchup',
+          child: _menuRow(Icons.update, 'Chốt bù các ngày còn thiếu'),
+        ),
+      ],
+    );
+  }
+
+  Widget _clock(DateTime? moment) => Text(
+    _hm(moment),
+    style: AppText.figureSm.copyWith(
+      color: moment == null ? AppColors.inkDisabled : AppColors.ink,
+    ),
+  );
+
+  String _hm(DateTime? moment) =>
+      moment == null ? '--:--' : DateFormat('HH:mm').format(moment);
+
+  Widget _dayList(List<TimesheetDay> rows) => ListView.separated(
+    padding: EdgeInsets.zero,
+    itemCount: rows.length,
+    separatorBuilder: (_, _) => const SizedBox(height: AppSpace.md),
+    itemBuilder: (context, i) => _buildDayCard(rows[i]),
+  );
+
+  Widget _buildContent(List<TimesheetDay> monthRows) {
+    // The filter bar stays mounted above all three of these. A spinner that
+    // replaces the whole body also takes away the control that caused the
+    // request -- which, on an error, left the user re-issuing it forever.
+    if (_isLoading) return const Center(child: CircularProgressIndicator());
+    if (_errorMessage.isNotEmpty) {
+      return AzError(message: _errorMessage, onRetry: _reload);
+    }
+
+    if (_tab == 1) {
+      final rows = _applySearch(_violations);
+      if (rows.isEmpty) {
+        return const AzEmpty(
+          message: 'Không có vi phạm trong tháng này',
+          icon: Icons.verified_outlined,
+        );
+      }
+      return _dayList(rows);
+    }
+
+    if (_isDayMode) {
+      final checks = _day?.checks ?? const <TimeCheck>[];
+      if (checks.isEmpty) {
+        return const AzEmpty(
+          message: 'Ngày này không có lượt chấm nào',
+          icon: Icons.photo_camera_outlined,
+        );
+      }
+      return ListView.separated(
+        padding: EdgeInsets.only(bottom: _showManualCheck ? _fabClearance : 0),
+        itemCount: checks.length,
+        separatorBuilder: (_, _) => const SizedBox(height: AppSpace.md),
+        itemBuilder: (context, i) => _buildCheckCard(
+          checks[i],
+          isFirst: i == 0,
+          isLast: i == checks.length - 1 && checks.length > 1,
+        ),
+      );
+    }
+
+    if (monthRows.isEmpty) {
+      // This message is teaching, not apologising: it says why today is never
+      // in the list.
+      return const AzEmpty(
+        message: 'Chưa có ngày nào được chốt trong tháng này.\n'
+            'Một ngày chỉ có kết luận sau khi đã kết thúc.',
+        icon: Icons.event_available_outlined,
+      );
+    }
+    return _dayList(monthRows);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isTablet = AppBreakpoint.isTablet(context);
+    final gutter = isTablet ? AppSpace.gutterTablet : AppSpace.gutter;
+    final ready = !_isLoading && _errorMessage.isEmpty;
+    final monthRows = _tab == 0 && !_isDayMode
+        ? _applySearch(_days)
+        : const <TimesheetDay>[];
+
+    return AzPage(
+      title: 'Lịch sử',
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(_AzSegmented.height + AppSpace.md),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, AppSpace.md),
+          child: _AzSegmented(
+            labels: const ['Lịch sử', 'Vi phạm'],
+            selected: _tab,
+            onChanged: (index) {
+              setState(() {
+                _tab = index;
+                _offset = 0;
+              });
+              _reload();
+            },
+          ),
+        ),
+      ),
+      actions: [if (_canManage) _closeMenu()],
+      floatingActionButton: _showManualCheck
           ? FloatingActionButton.extended(
+              // No hero: the shell keeps every tab mounted at once, so two FABs
+              // sharing Flutter's default tag would be two heroes in one subtree.
+              heroTag: null,
               onPressed: _addManualCheck,
               icon: const Icon(Icons.add),
               label: const Text('Thêm lượt chấm'),
+              extendedTextStyle: AppText.button,
             )
           : null,
-      bottomNavigationBar: SafeArea(
-        child: ClipRRect(
-          borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(40),
-            topRight: Radius.circular(40),
-          ),
-          child: Container(
-            height: 70,
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.white, Color(0xFF7367F0), Color(0xFF74ABE2)],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildFilterBar(),
+          if (ready && _tab == 1) _buildAllowanceCard(),
+          if (ready && _isDayMode && _day != null) _buildDayHeader(_day!),
+          Expanded(child: _buildContent(monthRows)),
+          if (ready && _tab == 0 && !_isDayMode && _total > _pageSize)
+            _buildPager(monthRows.length),
+        ],
+      ),
+    );
+  }
+}
+
+/// A two-way switch drawn as one control: a tinted track with the selected half
+/// lifted out of it in white.
+///
+/// Local to this screen because it is the only one with two of them -- the tab
+/// switcher and the day/month split. Both are a choice between two views of the
+/// same data, which is what a segmented control says and what a pair of buttons
+/// or a dropdown does not.
+class _AzSegmented extends StatelessWidget {
+  const _AzSegmented({
+    required this.labels,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final List<String> labels;
+  final int selected;
+  final ValueChanged<int> onChanged;
+
+  /// The tappable half is the segment, not the whole control: the 4pt track
+  /// inset around it is padding on the parent and takes no taps. So the segment
+  /// itself carries the 44pt minimum, which makes the control 52 overall.
+  static const double _segment = 44;
+  static const double height = _segment + AppSpace.xs * 2;
+
+  @override
+  Widget build(BuildContext context) {
+    final isTablet = AppBreakpoint.isTablet(context);
+    final radius = BorderRadius.circular(AppRadius.pill);
+
+    return Container(
+      height: height,
+      padding: const EdgeInsets.all(AppSpace.xs),
+      decoration: BoxDecoration(color: AppColors.subtle, borderRadius: radius),
+      child: Row(
+        children: [
+          for (var i = 0; i < labels.length; i++)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: i == selected,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    onTap: () => onChanged(i),
+                    borderRadius: radius,
+                    child: Container(
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: i == selected ? AppColors.surface : null,
+                        borderRadius: radius,
+                        boxShadow: i == selected ? AppShadow.xs : null,
+                      ),
+                      child: Text(
+                        labels[i],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppText.scaled(
+                          i == selected
+                              ? AppText.labelStrong.copyWith(
+                                  color: AppColors.ink,
+                                )
+                              : AppText.label.copyWith(
+                                  color: AppColors.inkFaint,
+                                ),
+                          isTablet,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
-            child: BottomNavigationBar(
-              type: BottomNavigationBarType.fixed,
-              backgroundColor: Colors.green.shade100,
-              currentIndex: _currentIndex,
-              selectedItemColor: Colors.purple,
-              unselectedItemColor: Colors.grey,
-              onTap: (index) async {
-                if (index == 0) {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const CheckinPage()),
-                  );
-                } else if (index == 2 && _canManage) {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const EmployeeListPage()),
-                  );
-                } else if (index == 3 && _canManage) {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const ConfigTimePage()),
-                  );
-                } else {
-                  setState(() => _currentIndex = index);
-                }
-              },
-              items: const [
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.check_circle),
-                  label: 'Chấm công',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.history),
-                  label: 'Lịch sử',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.admin_panel_settings),
-                  label: 'Nhân sự',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.settings),
-                  label: 'Cài đặt',
-                ),
-              ],
-            ),
-          ),
-        ),
+        ],
       ),
+    );
+  }
+}
+
+/// Where a check was taken, as a place rather than as two decimals.
+///
+/// The row used to print `10.90420, 106.76540`. Nobody reads a record of their
+/// own attendance and recognises a coordinate pair; a street and a district are
+/// the same fact in the form the reader already has an opinion about, and it is
+/// what the design shows under every check.
+///
+/// The lookup is a platform call over the network, so it is done once per place
+/// and remembered: a month of days at one office is one lookup, not thirty.
+/// Coordinates are the fallback and not a failure -- the record is the pair, and
+/// a geocoder that is offline or rate-limited has not lost anything.
+class _CheckAddress extends StatefulWidget {
+  const _CheckAddress({required this.latitude, required this.longitude});
+
+  final double latitude;
+  final double longitude;
+
+  /// Keyed at four decimals -- about eleven metres, so two checks at the same
+  /// door share an entry while two genuinely different sites do not.
+  static final Map<String, String> _cache = {};
+
+  static String _key(double latitude, double longitude) =>
+      '${latitude.toStringAsFixed(4)},${longitude.toStringAsFixed(4)}';
+
+  @override
+  State<_CheckAddress> createState() => _CheckAddressState();
+}
+
+class _CheckAddressState extends State<_CheckAddress> {
+  String? _address;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CheckAddress oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A recycled row in a scrolling list is a different check with the same
+    // element, so the address has to be looked up again for the new pair.
+    if (oldWidget.latitude != widget.latitude ||
+        oldWidget.longitude != widget.longitude) {
+      _address = null;
+      _resolve();
+    }
+  }
+
+  Future<void> _resolve() async {
+    final key = _CheckAddress._key(widget.latitude, widget.longitude);
+    final known = _CheckAddress._cache[key];
+    if (known != null) {
+      setState(() => _address = known);
+      return;
+    }
+
+    try {
+      final places = await placemarkFromCoordinates(
+        widget.latitude,
+        widget.longitude,
+      );
+      if (places.isEmpty) return;
+      final place = places.first;
+      final address = [
+        place.street,
+        place.subAdministrativeArea,
+        place.administrativeArea,
+      ].where((part) => part != null && part.isNotEmpty).join(', ');
+      if (address.isEmpty) return;
+
+      _CheckAddress._cache[key] = address;
+      if (mounted) setState(() => _address = address);
+    } catch (_) {
+      // Offline, throttled, or no such place. The coordinates stay on screen.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      _address ??
+          '${widget.latitude.toStringAsFixed(5)}, '
+              '${widget.longitude.toStringAsFixed(5)}',
+      style: AppText.meta,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
     );
   }
 }

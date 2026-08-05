@@ -1,38 +1,77 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api.dart';
-import '../pages/checkin_page.dart';
-import '../pages/server_config_page.dart';
-import '../pages/station_setup_page.dart';
 import '../main.dart'; // FCMService
-import '../config/app_config.dart';
+import '../pages/station_setup_page.dart';
+import '../shell/app_shell.dart';
+import '../widgets/widgets.dart';
 
+/// Sign in.
+///
+/// Two things the v1 screen had are deliberately absent:
+///
+/// * **"Đăng ký ngay".** There is no self-registration in v2 -- no `/register`
+///   route exists. HR or an admin creates an account with `POST /employees`, so
+///   an invitation to sign up would lead nowhere.
+/// * **"Server Configuration".** The address is a build-time constant now, so
+///   there is nothing here for an employee to get wrong.
+///
+/// Station provisioning stays, because a unit being turned into a kiosk has
+/// nobody to sign in as: it is a device, not an account. Inside the app the
+/// same screen is offered only to HR and admin, on the Settings tab.
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
 
   @override
-  // ignore: library_private_types_in_public_api
-  _LoginPageState createState() => _LoginPageState();
+  State<LoginPage> createState() => _LoginPageState();
 }
 
 class _LoginPageState extends State<LoginPage> {
+  static const _rememberedNameKey = 'fa_remembered_login_name';
+
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _passwordFocus = FocusNode();
+  final _formKey = GlobalKey<FormState>();
 
   bool _isLoading = false;
-  bool _showPassword = false;
+  bool _remember = false;
   String? _errorText;
 
   @override
   void initState() {
     super.initState();
-    // Server URL được quản lý tự động bởi AppConfig
-    // Debug mode: dùng DEV_SERVER
-    // Release mode: dùng PRODUCTION_SERVER
     FCMService.initFCM();
+    _restoreRememberedName();
   }
 
-  Future<void> login() async {
+  @override
+  void dispose() {
+    _usernameController.dispose();
+    _passwordController.dispose();
+    _passwordFocus.dispose();
+    super.dispose();
+  }
+
+  /// "Nhớ tôi" remembers the login name, never the password.
+  ///
+  /// A shared handset in a factory corridor is the normal case for this app, so
+  /// the thing worth saving is the typing, not the authentication.
+  Future<void> _restoreRememberedName() async {
+    final prefs = await SharedPreferences.getInstance();
+    final name = prefs.getString(_rememberedNameKey);
+    if (name == null || name.isEmpty || !mounted) return;
+    setState(() {
+      _usernameController.text = name;
+      _remember = true;
+    });
+  }
+
+  Future<void> _login() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    FocusScope.of(context).unfocus();
+
     setState(() {
       _isLoading = true;
       _errorText = null;
@@ -41,19 +80,30 @@ class _LoginPageState extends State<LoginPage> {
     try {
       // The token and the signed-in person are stored by the API layer; nothing
       // here has to remember a username to send back on later calls, and nothing
-      // decides privilege from one. Everyone lands on the same screen -- what
+      // decides privilege from one. Everyone lands on the same shell -- what
       // they may do is decided by employee.role, which the server also enforces.
       await Api.auth.login(
         loginName: _usernameController.text.trim(),
         password: _passwordController.text.trim(),
       );
 
+      final prefs = await SharedPreferences.getInstance();
+      if (_remember) {
+        await prefs.setString(
+          _rememberedNameKey,
+          _usernameController.text.trim(),
+        );
+      } else {
+        await prefs.remove(_rememberedNameKey);
+      }
+
       if (!mounted) return;
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (_) => const CheckinPage()),
+        MaterialPageRoute<void>(builder: (_) => const AppShell()),
       );
     } on ApiException catch (error) {
+      if (!mounted) return;
       setState(() {
         // The server's own message, which distinguishes a wrong password from a
         // deactivated account from an unreachable host.
@@ -62,262 +112,243 @@ class _LoginPageState extends State<LoginPage> {
             : 'Đăng nhập thất bại: ${error.message}';
       });
     } finally {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-      }
+      if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  /// v2 has no self-service reset: `PATCH /employees/<id>` is reserved for an
+  /// admin. Saying so beats a link that silently does nothing.
+  void _forgotPassword() {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Quên mật khẩu?'),
+        content: const Text(
+          'Mật khẩu được cấp lại bởi bộ phận nhân sự hoặc quản trị viên. '
+          'Vui lòng liên hệ để được đặt lại mật khẩu.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Đã hiểu'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final isTablet = AppBreakpoint.isTablet(context);
+
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0xFFCE9FFC), // tím hồng
-              Color(0xFF7367F0), // tím đậm
-              Color(0xFF74ABE2), // xanh nhạt
-            ],
-          ),
-        ),
+      // The photograph runs under the keyboard rather than being pushed up with
+      // the form; the scroll view below is what keeps the fields reachable.
+      resizeToAvoidBottomInset: false,
+      body: AzBackground(
         child: SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final screenHeight = constraints.maxHeight;
-              final screenWidth = constraints.maxWidth;
-              final isTablet = screenWidth > 600; // tablet threshold
-
-              return Center(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: isTablet ? 80 : 24,
-                    vertical: isTablet ? 60 : 40,
+              return SingleChildScrollView(
+                padding: EdgeInsets.only(
+                  left: isTablet ? AppSpace.gutterTablet : AppSpace.gutter,
+                  right: isTablet ? AppSpace.gutterTablet : AppSpace.gutter,
+                  top: AppSpace.section,
+                  // Room for the keyboard when it is up.
+                  bottom: MediaQuery.viewInsetsOf(context).bottom + AppSpace.xl,
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: constraints.maxHeight - AppSpace.section * 2,
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // 🔹 Logo động
-                      Image.asset(
-                        'assets/logo2.png',
-                        width: isTablet ? 280 : 200,
-                        height: isTablet ? 90 : 60,
-                        fit: BoxFit.contain,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: isTablet ? 600 : double.infinity,
                       ),
-                      SizedBox(height: isTablet ? 20 : 10),
-
-                      // 🔹 Form Container
-                      Container(
-                        width: isTablet ? screenWidth * 0.9 : double.infinity,
-                        constraints: BoxConstraints(
-                          minHeight: screenHeight * 0.4,
-                          maxHeight: screenHeight * 0.8,
-                        ),
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.3),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Text(
-                              "Username",
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            TextField(
-                              controller: _usernameController,
-                              style: const TextStyle(color: Colors.black),
-                              decoration: InputDecoration(
-                                hintText: "Enter username",
-                                filled: true,
-                                fillColor: Colors.white,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  vertical: 14,
-                                  horizontal: 16,
-                                ),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(30),
-                                  borderSide: BorderSide.none,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-
-                            const Text(
-                              "Password",
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            TextField(
-                              controller: _passwordController,
-                              obscureText: !_showPassword,
-                              style: const TextStyle(color: Colors.black),
-                              decoration: InputDecoration(
-                                hintText: "Enter password",
-                                filled: true,
-                                fillColor: Colors.white,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  vertical: 14,
-                                  horizontal: 16,
-                                ),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(30),
-                                  borderSide: BorderSide.none,
-                                ),
-                                suffixIcon: IconButton(
-                                  icon: Icon(
-                                    _showPassword
-                                        ? Icons.visibility_off
-                                        : Icons.visibility,
-                                    color: Colors.grey,
-                                  ),
-                                  onPressed: () => setState(
-                                    () => _showPassword = !_showPassword,
-                                  ),
-                                ),
-                              ),
-                            ),
-
-                            if (_errorText != null) ...[
-                              const SizedBox(height: 12),
-                              Text(
-                                _errorText!,
-                                style: const TextStyle(color: Colors.redAccent),
-                              ),
-                            ],
-
-                            SizedBox(height: isTablet ? 40 : 30),
-
-                            Align(
-                              alignment: Alignment.center,
-                              child: SizedBox(
-                                width: isTablet ? 240 : 180,
-                                height: isTablet ? 60 : 50,
-                                child: ElevatedButton(
-                                  style: ElevatedButton.styleFrom(
-                                    padding: EdgeInsets.zero,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(30),
-                                    ),
-                                    backgroundColor: Colors.transparent,
-                                    shadowColor: Colors.transparent,
-                                  ),
-                                  onPressed: _isLoading ? null : login,
-                                  child: Ink(
-                                    decoration: BoxDecoration(
-                                      gradient: const LinearGradient(
-                                        colors: [
-                                          Color(0xFF6A11CB),
-                                          Color(0xFF2575FC),
-                                        ],
-                                      ),
-                                      borderRadius: BorderRadius.circular(30),
-                                    ),
-                                    child: Container(
-                                      alignment: Alignment.center,
-                                      child: _isLoading
-                                          ? const SizedBox(
-                                              width: 24,
-                                              height: 24,
-                                              child: CircularProgressIndicator(
-                                                color: Colors.white,
-                                                strokeWidth: 3,
-                                              ),
-                                            )
-                                          : const Text(
-                                              "Sign In",
-                                              style: TextStyle(
-                                                fontSize: 16,
-                                                fontWeight: FontWeight.bold,
-                                                color: Colors.white,
-                                              ),
-                                            ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-
-                            const SizedBox(height: 20),
-
-                            // Kiosk mode replaces the v1 "Change Password" link
-                            // here. Changing your own password is not reachable
-                            // in v2: the profile route requires HR or admin, so
-                            // a reset is done for you from the employee list.
-                            TextButton.icon(
-                              onPressed: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => const StationSetupPage(),
-                                  ),
-                                );
-                              },
-                              icon: const Icon(
-                                Icons.point_of_sale,
-                                color: Colors.white,
-                                size: 18,
-                              ),
-                              label: const Text(
-                                'Kiosk mode',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ),
-
-                            // Nút cấu hình server
-                            TextButton.icon(
-                              onPressed: () async {
-                                await Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => const ServerConfigPage(),
-                                  ),
-                                );
-                                // Reload server config sau khi quay lại
-                                await AppConfig.reloadServerConfig();
-                              },
-                              icon: const Icon(
-                                Icons.settings,
-                                color: Colors.white70,
-                                size: 18,
-                              ),
-                              label: const Text(
-                                'Server Configuration',
-                                style: TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _brand(isTablet),
+                          SizedBox(
+                            height: isTablet ? AppSpace.section : AppSpace.xxl,
+                          ),
+                          _card(isTablet),
+                          const SizedBox(height: AppSpace.xl),
+                          _kioskLink(),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               );
             },
           ),
         ),
-
-
       ),
+    );
+  }
+
+  Widget _brand(bool isTablet) {
+    return Column(
+      children: [
+        Image.asset(
+          'assets/brand/az_vision_logo.png',
+          width: isTablet ? 340 : 260,
+          fit: BoxFit.contain,
+          semanticLabel: 'AZ Vision',
+        ),
+        const SizedBox(height: AppSpace.lg),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg),
+          child: Text(
+            'Một sản phẩm của AZ Vision',
+            textAlign: TextAlign.center,
+            style: AppText.scaled(AppText.prose, isTablet),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _card(bool isTablet) {
+    return AzGlassCard(
+      padding: EdgeInsets.symmetric(
+        horizontal: isTablet ? AppSpace.section : AppSpace.xl,
+        vertical: AppSpace.section,
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AzField(
+              controller: _usernameController,
+              label: 'Tên đăng nhập',
+              hint: 'Nhập tên đăng nhập',
+              enabled: !_isLoading,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.username],
+              prefixIcon: Icons.person_outline,
+              onSubmitted: (_) => _passwordFocus.requestFocus(),
+              validator: (v) => (v == null || v.trim().isEmpty)
+                  ? 'Vui lòng nhập tên đăng nhập'
+                  : null,
+            ),
+            const SizedBox(height: AppSpace.xl),
+            AzField(
+              controller: _passwordController,
+              focusNode: _passwordFocus,
+              label: 'Mật khẩu',
+              hint: '••••••••',
+              obscure: true,
+              enabled: !_isLoading,
+              textInputAction: TextInputAction.done,
+              autofillHints: const [AutofillHints.password],
+              prefixIcon: Icons.lock_outline,
+              onSubmitted: (_) => _login(),
+              validator: (v) =>
+                  (v == null || v.isEmpty) ? 'Vui lòng nhập mật khẩu' : null,
+            ),
+            const SizedBox(height: AppSpace.md),
+            Row(
+              children: [
+                // Checkbox and label share one 44pt target. The theme shrinks
+                // the box's own tap area so it lines up with the field above
+                // it, which leaves the control itself well under the minimum --
+                // the label is what makes it comfortably tappable.
+                //
+                // Expanded, with no Spacer beside it: a Spacer is an Expanded
+                // of its own, so the two split the leftover width evenly and
+                // the label was being ellipsised while half the row sat empty.
+                Expanded(
+                  child: InkWell(
+                    onTap: _isLoading
+                        ? null
+                        : () => setState(() => _remember = !_remember),
+                    borderRadius: BorderRadius.circular(AppRadius.xs),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: AppSpace.md),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IgnorePointer(
+                            child: Checkbox(
+                              value: _remember,
+                              onChanged: (_) {},
+                              // Overridden for this screen only. The themed
+                              // checkbox is a hairline outline on transparent,
+                              // which is right on a white form and nearly
+                              // invisible on the frosted card over a
+                              // photograph -- so here it gets a solid face to
+                              // sit on and a border dark enough to find.
+                              fillColor: WidgetStateProperty.resolveWith(
+                                (states) =>
+                                    states.contains(WidgetState.selected)
+                                    ? AppColors.accent
+                                    : AppColors.surface,
+                              ),
+                              side: const BorderSide(
+                                color: AppColors.inkFaint,
+                                width: 1.5,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpace.sm),
+                          Flexible(
+                            child: Text(
+                              'Ghi nhớ đăng nhập',
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.scaled(AppText.label, isTablet),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                AzLink(
+                  label: 'Quên mật khẩu?',
+                  onPressed: _isLoading ? null : _forgotPassword,
+                ),
+              ],
+            ),
+            if (_errorText != null) ...[
+              const SizedBox(height: AppSpace.md),
+              AzBanner(message: _errorText!),
+            ],
+            const SizedBox(height: AppSpace.xxl),
+            Center(
+              child: AzButton(
+                label: 'Đăng nhập',
+                busy: _isLoading,
+                expand: false,
+                onPressed: _login,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// A kiosk is a device, not an account, so provisioning one cannot sit behind
+  /// a sign-in -- there is nobody to sign in as. It stays quiet down here: an
+  /// employee never needs it, and inside the app the same screen is offered
+  /// only to HR and admin.
+  Widget _kioskLink() {
+    return AzLink(
+      label: 'Chế độ máy chấm công',
+      icon: Icons.point_of_sale_outlined,
+      // On the photograph, not on a card: the accent blue this link would
+      // otherwise take has nothing to sit against there.
+      color: AppColors.onBrand,
+      onPressed: _isLoading
+          ? null
+          : () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const StationSetupPage()),
+            ),
     );
   }
 }

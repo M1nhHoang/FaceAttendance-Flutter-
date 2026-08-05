@@ -40,8 +40,42 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
   assets:
-    - assets/fonts/Roboto-Regular.ttf
     - assets/beep-08b.wav
-    - assets/logo1.png
-    - assets/logo2.png
+    - assets/brand/
+
+  # Instanced from the upstream variable fonts and subset to Latin + Vietnamese;
+  # see the note in lib/theme/app_typography.dart before adding a weight.
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-400.ttf
+          weight: 400
+        - asset: assets/fonts/Inter-500.ttf
+          weight: 500
+        - asset: assets/fonts/Inter-600.ttf
+          weight: 600
+        - asset: assets/fonts/Inter-700.ttf
+          weight: 700
+    - family: BalooDa2
+      fonts:
+        - asset: assets/fonts/BalooDa2-400.ttf
+          weight: 400
+        - asset: assets/fonts/BalooDa2-500.ttf
+          weight: 500
+        - asset: assets/fonts/BalooDa2-600.ttf
+          weight: 600
+        - asset: assets/fonts/BalooDa2-700.ttf
+          weight: 700
+    # Digits only -- Outfit carries no Vietnamese diacritics.
+    - family: Outfit
+      fonts:
+        - asset: assets/fonts/Outfit-200.ttf
+          weight: 200
+        - asset: assets/fonts/Outfit-400.ttf
+          weight: 400
+        - asset: assets/fonts/Outfit-500.ttf
+          weight: 500
+        - asset: assets/fonts/Outfit-600.ttf
+          weight: 600

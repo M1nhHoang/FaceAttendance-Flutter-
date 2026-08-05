@@ -43,32 +43,38 @@ class EmployeeEndpoints {
 
   /// Add someone. HR or admin.
   ///
-  /// [employeeCode] is the payroll reference and is unique -- which is why the
-  /// real v1 data cannot be imported as it stands: three accounts there share the
-  /// code `001`. A person with no [loginName] and no [password] exists and can be
-  /// recognised at a kiosk, but cannot sign in.
+  /// [employeeCode] is the payroll reference and is unique. Leave it null and
+  /// the server issues the next sequential one, which is the normal path: typed
+  /// codes are what let three separate v1 accounts share the code `001`, and
+  /// that duplication is why the real v1 data cannot be imported as it stands.
+  ///
+  /// [phone] is required. A person with no [loginName] and no [password] exists
+  /// and can be recognised at a kiosk but cannot sign in, and such a person
+  /// often has no e-mail either -- so a number is the only way to reach whoever
+  /// a check belongs to.
   Future<Employee> create({
-    required String employeeCode,
     required String fullName,
+    required String phone,
+    String? employeeCode,
     String? loginName,
     String? password,
     Role role = Role.employee,
     int? groupId,
     String? email,
-    String? phone,
     String? position,
     String? team,
   }) async {
     final envelope = await _client.post('/employees', body: {
-      'employee_code': employeeCode.trim(),
+      if (employeeCode != null && employeeCode.trim().isNotEmpty)
+        'employee_code': employeeCode.trim(),
       'full_name': fullName.trim(),
+      'phone': phone.trim(),
       if (loginName != null && loginName.trim().isNotEmpty)
         'login_name': loginName.trim(),
       if (password != null && password.isNotEmpty) 'password': password,
       'role': role.wire,
       if (groupId != null) 'group_id': groupId,
       if (email != null && email.isNotEmpty) 'email': email,
-      if (phone != null && phone.isNotEmpty) 'phone': phone,
       if (position != null && position.isNotEmpty) 'position': position,
       if (team != null && team.isNotEmpty) 'team': team,
     });

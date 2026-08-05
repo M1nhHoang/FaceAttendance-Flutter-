@@ -1,66 +1,41 @@
-import '../services/server_config_service.dart';
+/// App configuration.
+///
+/// The server address is a build-time constant. It used to be editable from a
+/// screen in the app, with the chosen value cached in SharedPreferences and the
+/// whole app held behind a "have you configured a server yet?" gate on first
+/// launch. That is gone: the address is fixed per build, so an employee cannot
+/// point the app at the wrong host, and a fresh install opens on the login
+/// screen instead of asking for an IP and a port.
+///
+/// To point a build somewhere else, change [productionServer] / [devServer]
+/// here, or pass `--dart-define=SERVER_URL=...` at build time.
+abstract final class AppConfig {
+  /// Overrides both constants below when supplied at build time:
+  /// `flutter build apk --dart-define=SERVER_URL=https://faceai.example.com`
+  static const String _override = String.fromEnvironment('SERVER_URL');
 
-/// App Configuration
-/// Quản lý cấu hình server theo môi trường (dev/production)
-class AppConfig {
-  // ============================================
-  // QUAN TRỌNG: CẬP NHẬT URL SERVER PRODUCTION
-  // ============================================
-  
-  /// Production server - Thay bằng URL server cloud thật của bạn
-  /// Ví dụ: "https://faceai.yourdomain.com" hoặc "http://IP_PUBLIC:8000"
-  static const String PRODUCTION_SERVER = "http://171.244.41.218:5000";
-  
-  /// Development server - Dùng cho testing local
-  static const String DEV_SERVER = "http://171.244.41.218:5000";
-  
-  // ============================================
-  // DYNAMIC CONFIGURATION
-  // ============================================
-  
-  /// Cached server URL từ SharedPreferences
-  static String? _cachedServerUrl;
-  
-  /// Reload cấu hình server từ SharedPreferences
-  static Future<void> reloadServerConfig() async {
-    _cachedServerUrl = await ServerConfigService.getServerUrl();
-  }
-  
-  // ============================================
-  // AUTO CONFIG - KHÔNG CẦN SỬA
-  // ============================================
-  
-  /// Tự động chọn server dựa trên build mode hoặc cấu hình người dùng
-  /// - Ưu tiên: Cấu hình người dùng (nếu có)
-  /// - Fallback: Release build dùng PRODUCTION_SERVER, Debug build dùng DEV_SERVER
+  static const String productionServer = 'http://171.244.41.218:5000';
+  static const String devServer = 'http://171.244.41.218:5000';
+
   static String get serverUrl {
-    // Nếu có cấu hình từ người dùng thì dùng cấu hình đó
-    if (_cachedServerUrl != null && _cachedServerUrl!.isNotEmpty) {
-      return _cachedServerUrl!;
-    }
-    
-    // Nếu không có, fallback về cấu hình mặc định
-    const bool isProduction = bool.fromEnvironment('dart.vm.product');
-    return isProduction ? PRODUCTION_SERVER : DEV_SERVER;
+    if (_override.isNotEmpty) return _override;
+    const isProduction = bool.fromEnvironment('dart.vm.product');
+    return isProduction ? productionServer : devServer;
   }
-  
-  /// API v1 base URL
-  static String get apiBaseUrl => "$serverUrl/api/v1";
-  
-  /// API root URL
+
+  /// API v1 base URL. The path is `/api/v1` on the v2 schema server too -- the
+  /// version in the URL is the HTTP contract's, not the database schema's.
+  static String get apiBaseUrl => '$serverUrl/api/v1';
+
   static String get apiRoot => serverUrl;
-  
-  // ============================================
-  // APP INFO
-  // ============================================
-  
-  static const String appName = "Face Attendance";
-  static const String appVersion = "1.0.0";
-  
-  /// Có log debug info không (chỉ trong debug mode)
+
+  static const String appName = 'AZ Vision';
+  static const String appVersion = '1.0.0';
+
+  /// True only in a debug build.
   static bool get isDebugMode {
-    bool inDebugMode = false;
-    assert(inDebugMode = true); // chỉ true ở debug mode
+    var inDebugMode = false;
+    assert(inDebugMode = true);
     return inDebugMode;
   }
 }

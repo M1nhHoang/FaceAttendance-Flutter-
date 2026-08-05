@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug builds only. Android resource merging makes this file replace the one in
+  src/main for the debug variant, so nothing here can reach a release APK.
+
+  A developer's server is on a different address every day - a laptop's LAN IP,
+  an adb-reversed 127.0.0.1, an emulator's 10.0.2.2 - and pinning those in the
+  shipped config would mean editing it to test. Cleartext is open here and
+  closed in src/main, which is where it matters.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

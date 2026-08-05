@@ -191,7 +191,14 @@ class ApiClient {
   /// Headers for `Image.network` or `CachedNetworkImage`, so a widget can point
   /// straight at [imageUrl] instead of buffering the bytes through Dart. The URL
   /// alone is not enough: the token is not accepted in the query string.
-  Map<String, String> get imageHeaders => Session.instance.authHeaders;
+  ///
+  /// Both credentials, when both exist. A kiosk has no session at all, so an
+  /// image widget on that screen would otherwise send nothing and be refused;
+  /// the station headers are ignored by every route that does not ask for them.
+  Map<String, String> get imageHeaders => {
+        ...Session.instance.authHeaders,
+        ...StationConfig.instance.headers,
+      };
 
   Uri imageUrl(String path, [Map<String, dynamic>? query]) => uri(path, query);
 
