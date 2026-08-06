@@ -598,8 +598,9 @@ class _IdentificationPageState extends State<IdentificationPage>
             // The whole line goes away when the server did not score the match.
             if (outcome.confidence != null)
               _ResultLine(
-                'Độ khớp: '
-                '${(outcome.confidence! * 100).toStringAsFixed(1)}%',
+                // The server already sends a percentage; see the note in
+                // logs_page.dart on the same field.
+                'Độ khớp: ${outcome.confidence!.toStringAsFixed(1)}%',
                 icon: Icons.verified_outlined,
                 tone: AzTone.success,
               ),

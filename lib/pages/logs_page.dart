@@ -839,7 +839,11 @@ class _LogsPageState extends State<LogsPage> {
                   if (check.matchScore != null) ...[
                     const SizedBox(height: AppSpace.xs),
                     Text(
-                      'Độ khớp ${(check.matchScore! * 100).toStringAsFixed(0)}%',
+                      // Already a percentage. `Match.confidence` on the server is
+                      // `(1 - distance) * 100` rounded to two places, and the
+                      // column is constrained to 0..100 -- scaling it again here
+                      // printed a genuine 86.69% match as 8669%.
+                      'Độ khớp ${check.matchScore!.toStringAsFixed(0)}%',
                       style: AppText.meta,
                     ),
                   ],
