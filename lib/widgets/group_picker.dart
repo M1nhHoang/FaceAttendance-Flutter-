@@ -99,10 +99,7 @@ class _GroupPickerState extends State<GroupPicker> {
         // one, so a form does not visibly change texture at this row.
         Padding(
           padding: const EdgeInsets.only(bottom: 6),
-          child: Text(
-            'Nhóm',
-            style: AppText.scaled(AppText.label, isTablet),
-          ),
+          child: Text('Nhóm', style: AppText.scaled(AppText.label, isTablet)),
         ),
         DropdownButtonFormField<int?>(
           initialValue: _selectedId,

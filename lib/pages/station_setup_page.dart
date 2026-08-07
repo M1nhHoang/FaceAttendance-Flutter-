@@ -64,7 +64,40 @@ class _StationSetupPageState extends State<StationSetupPage> {
       _saving = true;
       _error = null;
     });
+
+    // Try the credentials against the server before this unit is allowed to
+    // become a kiosk.
+    //
+    // Saving whatever was typed and going straight to the camera is how a
+    // tablet spent a quarter of an hour looking like a working terminal while
+    // answering 401 to every face put in front of it: nothing about a wrong
+    // shared key is visible until somebody stands there, and by then the error
+    // lands on the person checking in rather than on whoever configured it.
+    //
+    // Written first because the probe reads its headers from the singleton;
+    // rolled back below if the server refuses, so a failed attempt cannot leave
+    // the unit half-provisioned with credentials that do not work.
+    final previousKey = StationConfig.instance.stationKey;
+    final previousCode = StationConfig.instance.deviceCode;
     await StationConfig.instance.save(stationKey: key, deviceCode: code);
+
+    final problem = await Api.attendance.stationCredentialProblem();
+    if (problem != null) {
+      if (previousKey != null && previousCode != null) {
+        await StationConfig.instance.save(
+          stationKey: previousKey,
+          deviceCode: previousCode,
+        );
+      } else {
+        await StationConfig.instance.clear();
+      }
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = problem;
+      });
+      return;
+    }
 
     // The write is a SharedPreferences round trip, so the back arrow is reachable
     // in the gap.

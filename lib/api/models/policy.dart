@@ -23,12 +23,12 @@ class WorkGroup {
   });
 
   factory WorkGroup.fromJson(Map<String, dynamic> json) => WorkGroup(
-        id: asInt(json['id']),
-        name: asString(json['name']),
-        description: asStringOrNull(json['description']),
-        isDefault: asBool(json['is_default']),
-        members: asInt(json['members']),
-      );
+    id: asInt(json['id']),
+    name: asString(json['name']),
+    description: asStringOrNull(json['description']),
+    isDefault: asBool(json['is_default']),
+    members: asInt(json['members']),
+  );
 }
 
 /// The attendance rules for one group over one date range.
@@ -92,26 +92,28 @@ class WorkPolicy {
   });
 
   factory WorkPolicy.fromJson(Map<String, dynamic> json) => WorkPolicy(
-        id: asInt(json['id']),
-        groupId: asInt(json['group_id']),
-        effectiveFrom: LocalTime.parse(json['effective_from']) ?? DateTime(0),
-        effectiveTo: LocalTime.parse(json['effective_to']),
-        startTime: ClockTime.tryParse(json['start_time']) ?? const ClockTime(8, 0),
-        endTime: ClockTime.tryParse(json['end_time']) ?? const ClockTime(17, 0),
-        lateGraceMinutes: asInt(json['late_grace_minutes']),
-        earlyGraceMinutes: asInt(json['early_grace_minutes']),
-        lateQuotaPerMonth: asInt(json['late_quota_per_month']),
-        earlyQuotaPerMonth: asInt(json['early_quota_per_month']),
-        minWorkedMinutes: asInt(json['min_worked_minutes'], fallback: 480),
-        dayBoundaryHour: asInt(json['day_boundary_hour'], fallback: 4),
-        workingDays: asIntList(json['working_days']),
-        workingDayNames: (json['working_day_names'] as List?)
-                ?.map((day) => day.toString())
-                .toList() ??
-            const [],
-        notificationChannel:
-            NotificationChannel.parse(json['notification_channel']),
-      );
+    id: asInt(json['id']),
+    groupId: asInt(json['group_id']),
+    effectiveFrom: LocalTime.parse(json['effective_from']) ?? DateTime(0),
+    effectiveTo: LocalTime.parse(json['effective_to']),
+    startTime: ClockTime.tryParse(json['start_time']) ?? const ClockTime(8, 0),
+    endTime: ClockTime.tryParse(json['end_time']) ?? const ClockTime(17, 0),
+    lateGraceMinutes: asInt(json['late_grace_minutes']),
+    earlyGraceMinutes: asInt(json['early_grace_minutes']),
+    lateQuotaPerMonth: asInt(json['late_quota_per_month']),
+    earlyQuotaPerMonth: asInt(json['early_quota_per_month']),
+    minWorkedMinutes: asInt(json['min_worked_minutes'], fallback: 480),
+    dayBoundaryHour: asInt(json['day_boundary_hour'], fallback: 4),
+    workingDays: asIntList(json['working_days']),
+    workingDayNames:
+        (json['working_day_names'] as List?)
+            ?.map((day) => day.toString())
+            .toList() ??
+        const [],
+    notificationChannel: NotificationChannel.parse(
+      json['notification_channel'],
+    ),
+  );
 
   bool get isCurrent => effectiveTo == null;
 
@@ -133,20 +135,19 @@ class WorkPolicy {
   Map<String, dynamic> toCreateBody({
     required DateTime effectiveFrom,
     int? groupId,
-  }) =>
-      {
-        'group_id': groupId ?? this.groupId,
-        'effective_from': LocalTime.formatDate(effectiveFrom),
-        'start_time': startTime.format(),
-        'end_time': endTime.format(),
-        'late_grace_minutes': lateGraceMinutes,
-        'early_grace_minutes': earlyGraceMinutes,
-        'late_quota_per_month': lateQuotaPerMonth,
-        'early_quota_per_month': earlyQuotaPerMonth,
-        'min_worked_minutes': minWorkedMinutes,
-        'day_boundary_hour': dayBoundaryHour,
-        'working_days': workingDays,
-      };
+  }) => {
+    'group_id': groupId ?? this.groupId,
+    'effective_from': LocalTime.formatDate(effectiveFrom),
+    'start_time': startTime.format(),
+    'end_time': endTime.format(),
+    'late_grace_minutes': lateGraceMinutes,
+    'early_grace_minutes': earlyGraceMinutes,
+    'late_quota_per_month': lateQuotaPerMonth,
+    'early_quota_per_month': earlyQuotaPerMonth,
+    'min_worked_minutes': minWorkedMinutes,
+    'day_boundary_hour': dayBoundaryHour,
+    'working_days': workingDays,
+  };
 
   WorkPolicy copyWith({
     ClockTime? startTime,
@@ -158,22 +159,21 @@ class WorkPolicy {
     int? minWorkedMinutes,
     int? dayBoundaryHour,
     List<int>? workingDays,
-  }) =>
-      WorkPolicy(
-        id: id,
-        groupId: groupId,
-        effectiveFrom: effectiveFrom,
-        effectiveTo: effectiveTo,
-        startTime: startTime ?? this.startTime,
-        endTime: endTime ?? this.endTime,
-        lateGraceMinutes: lateGraceMinutes ?? this.lateGraceMinutes,
-        earlyGraceMinutes: earlyGraceMinutes ?? this.earlyGraceMinutes,
-        lateQuotaPerMonth: lateQuotaPerMonth ?? this.lateQuotaPerMonth,
-        earlyQuotaPerMonth: earlyQuotaPerMonth ?? this.earlyQuotaPerMonth,
-        minWorkedMinutes: minWorkedMinutes ?? this.minWorkedMinutes,
-        dayBoundaryHour: dayBoundaryHour ?? this.dayBoundaryHour,
-        workingDays: workingDays ?? this.workingDays,
-        workingDayNames: workingDayNames,
-        notificationChannel: notificationChannel,
-      );
+  }) => WorkPolicy(
+    id: id,
+    groupId: groupId,
+    effectiveFrom: effectiveFrom,
+    effectiveTo: effectiveTo,
+    startTime: startTime ?? this.startTime,
+    endTime: endTime ?? this.endTime,
+    lateGraceMinutes: lateGraceMinutes ?? this.lateGraceMinutes,
+    earlyGraceMinutes: earlyGraceMinutes ?? this.earlyGraceMinutes,
+    lateQuotaPerMonth: lateQuotaPerMonth ?? this.lateQuotaPerMonth,
+    earlyQuotaPerMonth: earlyQuotaPerMonth ?? this.earlyQuotaPerMonth,
+    minWorkedMinutes: minWorkedMinutes ?? this.minWorkedMinutes,
+    dayBoundaryHour: dayBoundaryHour ?? this.dayBoundaryHour,
+    workingDays: workingDays ?? this.workingDays,
+    workingDayNames: workingDayNames,
+    notificationChannel: notificationChannel,
+  );
 }

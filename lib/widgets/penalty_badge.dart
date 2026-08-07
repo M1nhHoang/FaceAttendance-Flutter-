@@ -116,10 +116,13 @@ class SourceChip extends StatelessWidget {
       children: [
         Icon(icon, size: 14, color: color),
         const SizedBox(width: 4),
-        Text(source.label, style: AppText.chip.copyWith(
-          color: color,
-          fontWeight: FontWeight.w400,
-        )),
+        Text(
+          source.label,
+          style: AppText.chip.copyWith(
+            color: color,
+            fontWeight: FontWeight.w400,
+          ),
+        ),
       ],
     );
   }

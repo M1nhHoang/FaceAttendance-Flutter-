@@ -40,8 +40,10 @@
 /// * **Self-service password change** for an ordinary employee. The profile
 ///   PATCH route requires HR or admin, so the v1 change-password screen has no
 ///   equivalent an employee can reach on their own.
-/// * **Excel/PDF export and the e-mail send** (`/send_email`). Deferred with
-///   `report_service.py`; the data is all reachable through `/timesheets`.
+/// * **PDF export.** The Excel exports arrived on 2026-08-07 -- see
+///   [ReportEndpoints] -- and are mailed rather than downloaded, because the
+///   workbook is built on the server and a person's inbox is somewhere they can
+///   keep it. There is still no PDF anywhere.
 /// * **Push notifications.** The `notifications` and `push_tokens` tables exist
 ///   and `/login` stores the FCM token, but nothing on the server produces or
 ///   dispatches a message yet, so no reminder or violation notice is delivered.
@@ -51,6 +53,7 @@
 ///   `/policies`, which are dated rather than global.
 library;
 
+import '../config/remembered_login.dart';
 import '../config/server_config.dart';
 import 'api_client.dart';
 import 'endpoints/attendance_endpoints.dart';
@@ -58,6 +61,7 @@ import 'endpoints/auth_endpoints.dart';
 import 'endpoints/device_endpoints.dart';
 import 'endpoints/employee_endpoints.dart';
 import 'endpoints/policy_endpoints.dart';
+import 'endpoints/report_endpoints.dart';
 import 'endpoints/timesheet_endpoints.dart';
 import 'local_time.dart';
 import 'session.dart';
@@ -66,6 +70,7 @@ import 'station_config.dart';
 export 'api_client.dart' show ApiClient, ApiEnvelope;
 export 'api_exception.dart';
 export 'employee_scope.dart';
+export 'endpoints/report_endpoints.dart' show ExportResult;
 export 'local_time.dart';
 export 'models/attendance.dart';
 export 'models/device.dart';
@@ -88,6 +93,7 @@ class Api {
   static final TimesheetEndpoints timesheets = TimesheetEndpoints(client);
   static final PolicyEndpoints policies = PolicyEndpoints(client);
   static final DeviceEndpoints devices = DeviceEndpoints(client);
+  static final ReportEndpoints reports = ReportEndpoints(client);
 
   /// Restore the stored session and kiosk settings, and decide where to start.
   ///
@@ -104,6 +110,10 @@ class Api {
       // completes would go to the compiled-in default rather than to the server
       // this installation was pointed at.
       ServerConfig.instance.restore(),
+      // Same reason, for the first screen rather than the first request:
+      // `AppInitializer` reads `RememberedLogin.enabled` synchronously to decide
+      // whether to open on the shell, and a build cannot await.
+      RememberedLogin.instance.restore(),
     ]);
 
     client.onUnauthorized = () {

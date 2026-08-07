@@ -22,16 +22,12 @@ class Paged<T> {
     required this.offset,
   });
 
-  factory Paged.fromEnvelope(
-    List<T> items,
-    Map<String, dynamic> meta,
-  ) =>
-      Paged(
-        items: items,
-        total: asInt(meta['total'], fallback: items.length),
-        limit: asInt(meta['limit'], fallback: items.length),
-        offset: asInt(meta['offset']),
-      );
+  factory Paged.fromEnvelope(List<T> items, Map<String, dynamic> meta) => Paged(
+    items: items,
+    total: asInt(meta['total'], fallback: items.length),
+    limit: asInt(meta['limit'], fallback: items.length),
+    offset: asInt(meta['offset']),
+  );
 
   /// Rows exist past this page. The offset for the next request is [nextOffset].
   bool get hasMore => offset + items.length < total;
@@ -41,9 +37,9 @@ class Paged<T> {
   bool get isEmpty => items.isEmpty;
 
   Paged<T> followedBy(Paged<T> next) => Paged(
-        items: [...items, ...next.items],
-        total: next.total,
-        limit: next.limit,
-        offset: offset,
-      );
+    items: [...items, ...next.items],
+    total: next.total,
+    limit: next.limit,
+    offset: offset,
+  );
 }

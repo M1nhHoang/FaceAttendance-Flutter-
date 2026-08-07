@@ -77,29 +77,29 @@ class TimesheetDay {
   });
 
   factory TimesheetDay.fromJson(Map<String, dynamic> json) => TimesheetDay(
-        employeeId: asInt(json['employee_id']),
-        workDate: LocalTime.parse(json['work_date']) ?? DateTime(0),
-        status: DayStatus.parse(json['status']),
-        firstCheck: LocalTime.parse(json['first_check']),
-        lastCheck: LocalTime.parse(json['last_check']),
-        checkCount: asInt(json['check_count']),
-        // Read with asIntOrNull, never `?? 0`: the null is the information.
-        workedMinutes: asIntOrNull(json['worked_minutes']),
-        lateMinutes: asInt(json['late_minutes']),
-        earlyMinutes: asInt(json['early_minutes']),
-        latePenalty: Penalty.parse(json['late_penalty']),
-        earlyPenalty: Penalty.parse(json['early_penalty']),
-        attendancePenalty: Penalty.parse(json['attendance_penalty']),
-        firstSource: json['first_source'] == null
-            ? null
-            : CheckSource.parse(json['first_source']),
-        lastSource: json['last_source'] == null
-            ? null
-            : CheckSource.parse(json['last_source']),
-        isFinal: asBool(json['is_final']),
-        excusedBy: asIntOrNull(json['excused_by']),
-        excuseReason: asStringOrNull(json['excuse_reason']),
-      );
+    employeeId: asInt(json['employee_id']),
+    workDate: LocalTime.parse(json['work_date']) ?? DateTime(0),
+    status: DayStatus.parse(json['status']),
+    firstCheck: LocalTime.parse(json['first_check']),
+    lastCheck: LocalTime.parse(json['last_check']),
+    checkCount: asInt(json['check_count']),
+    // Read with asIntOrNull, never `?? 0`: the null is the information.
+    workedMinutes: asIntOrNull(json['worked_minutes']),
+    lateMinutes: asInt(json['late_minutes']),
+    earlyMinutes: asInt(json['early_minutes']),
+    latePenalty: Penalty.parse(json['late_penalty']),
+    earlyPenalty: Penalty.parse(json['early_penalty']),
+    attendancePenalty: Penalty.parse(json['attendance_penalty']),
+    firstSource: json['first_source'] == null
+        ? null
+        : CheckSource.parse(json['first_source']),
+    lastSource: json['last_source'] == null
+        ? null
+        : CheckSource.parse(json['last_source']),
+    isFinal: asBool(json['is_final']),
+    excusedBy: asIntOrNull(json['excused_by']),
+    excuseReason: asStringOrNull(json['excuse_reason']),
+  );
 
   bool get workedMinutesKnown => workedMinutes != null;
 
@@ -118,10 +118,10 @@ class TimesheetDay {
 
   /// The violations of this day, ready to list. Empty when the day was clean.
   List<String> get violationLabels => [
-        if (latePenalty.isViolation) 'Đi muộn $lateMinutes phút',
-        if (earlyPenalty.isViolation) 'Về sớm $earlyMinutes phút',
-        if (attendancePenalty.isViolation) status.label,
-      ];
+    if (latePenalty.isViolation) 'Đi muộn $lateMinutes phút',
+    if (earlyPenalty.isViolation) 'Về sớm $earlyMinutes phút',
+    if (attendancePenalty.isViolation) status.label,
+  ];
 }
 
 /// `GET /timesheets/allowances` -- how much of the month's grace is left.
@@ -152,14 +152,14 @@ class AllowanceUsage {
   });
 
   factory AllowanceUsage.fromJson(Map<String, dynamic> json) => AllowanceUsage(
-        lateUsed: asInt(json['late_used']),
-        lateTotal: asInt(json['late_total']),
-        lateRemaining: asInt(json['late_remaining']),
-        earlyUsed: asInt(json['early_used']),
-        earlyTotal: asInt(json['early_total']),
-        earlyRemaining: asInt(json['early_remaining']),
-        violations: asInt(json['violations']),
-      );
+    lateUsed: asInt(json['late_used']),
+    lateTotal: asInt(json['late_total']),
+    lateRemaining: asInt(json['late_remaining']),
+    earlyUsed: asInt(json['early_used']),
+    earlyTotal: asInt(json['early_total']),
+    earlyRemaining: asInt(json['early_remaining']),
+    violations: asInt(json['violations']),
+  );
 
   bool get lateExhausted => lateRemaining == 0;
   bool get earlyExhausted => earlyRemaining == 0;
@@ -184,9 +184,9 @@ class CloseDayResult {
   });
 
   factory CloseDayResult.fromJson(Map<String, dynamic> json) => CloseDayResult(
-        workDate: LocalTime.parse(json['work_date']) ?? DateTime(0),
-        closed: asInt(json['closed']),
-        skipped: asInt(json['skipped']),
-        isFinal: asBool(json['is_final']),
-      );
+    workDate: LocalTime.parse(json['work_date']) ?? DateTime(0),
+    closed: asInt(json['closed']),
+    skipped: asInt(json['skipped']),
+    isFinal: asBool(json['is_final']),
+  );
 }

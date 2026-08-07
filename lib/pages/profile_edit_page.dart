@@ -223,9 +223,11 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
               // Facts, not inputs. These are HR's to set, and showing them as
               // disabled boxes would suggest they are yours to change once you
               // find the right screen.
-              : [_readOnlyRow('Mã nhân viên', subject.employeeCode),
-                 _readOnlyRow('Chức vụ', subject.position),
-                 _readOnlyRow('Nhóm', subject.team)],
+              : [
+                  _readOnlyRow('Mã nhân viên', subject.employeeCode),
+                  _readOnlyRow('Chức vụ', subject.position),
+                  _readOnlyRow('Nhóm', subject.team),
+                ],
         ),
         if (_errorText != null) ...[
           const SizedBox(height: AppSpace.lg),
@@ -243,10 +245,7 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 120,
-            child: Text(label, style: AppText.meta),
-          ),
+          SizedBox(width: 120, child: Text(label, style: AppText.meta)),
           Expanded(
             child: Text(
               value == null || value.isEmpty ? '--' : value,

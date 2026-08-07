@@ -197,10 +197,7 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
               ),
             ],
           ),
-          AzSection(
-            title: 'Vai trò',
-            children: [_roleField(isTablet)],
-          ),
+          AzSection(title: 'Vai trò', children: [_roleField(isTablet)]),
           const SizedBox(height: AppSpace.section),
           if (_errorText != null) ...[
             AzBanner(message: _errorText!),

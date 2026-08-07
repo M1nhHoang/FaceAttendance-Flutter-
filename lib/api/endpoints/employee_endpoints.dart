@@ -31,11 +31,14 @@ class EmployeeEndpoints {
     int limit = 200,
     int offset = 0,
   }) async {
-    final envelope = await _client.get('/employees', query: {
-      if (includeInactive) 'include_inactive': 'true',
-      'limit': limit,
-      'offset': offset,
-    });
+    final envelope = await _client.get(
+      '/employees',
+      query: {
+        if (includeInactive) 'include_inactive': 'true',
+        'limit': limit,
+        'offset': offset,
+      },
+    );
     return Paged.fromEnvelope(
       envelope.list.map(Employee.fromJson).toList(),
       envelope.meta,
@@ -69,20 +72,23 @@ class EmployeeEndpoints {
     String? position,
     String? team,
   }) async {
-    final envelope = await _client.post('/employees', body: {
-      if (employeeCode != null && employeeCode.trim().isNotEmpty)
-        'employee_code': employeeCode.trim(),
-      'full_name': fullName.trim(),
-      'phone': phone.trim(),
-      if (loginName != null && loginName.trim().isNotEmpty)
-        'login_name': loginName.trim(),
-      if (password != null && password.isNotEmpty) 'password': password,
-      'role': role.wire,
-      if (groupId != null) 'group_id': groupId,
-      if (email != null && email.isNotEmpty) 'email': email,
-      if (position != null && position.isNotEmpty) 'position': position,
-      if (team != null && team.isNotEmpty) 'team': team,
-    });
+    final envelope = await _client.post(
+      '/employees',
+      body: {
+        if (employeeCode != null && employeeCode.trim().isNotEmpty)
+          'employee_code': employeeCode.trim(),
+        'full_name': fullName.trim(),
+        'phone': phone.trim(),
+        if (loginName != null && loginName.trim().isNotEmpty)
+          'login_name': loginName.trim(),
+        if (password != null && password.isNotEmpty) 'password': password,
+        'role': role.wire,
+        if (groupId != null) 'group_id': groupId,
+        if (email != null && email.isNotEmpty) 'email': email,
+        if (position != null && position.isNotEmpty) 'position': position,
+        if (team != null && team.isNotEmpty) 'team': team,
+      },
+    );
     return Employee.fromJson(envelope.object);
   }
 
@@ -105,16 +111,19 @@ class EmployeeEndpoints {
     Role? role,
     String? password,
   }) async {
-    final envelope = await _client.patch('/employees/$employeeId', body: {
-      if (fullName != null) 'full_name': fullName,
-      if (email != null) 'email': email,
-      if (phone != null) 'phone': phone,
-      if (position != null) 'position': position,
-      if (team != null) 'team': team,
-      if (groupId != null) 'group_id': groupId,
-      if (role != null) 'role': role.wire,
-      if (password != null && password.isNotEmpty) 'password': password,
-    });
+    final envelope = await _client.patch(
+      '/employees/$employeeId',
+      body: {
+        if (fullName != null) 'full_name': fullName,
+        if (email != null) 'email': email,
+        if (phone != null) 'phone': phone,
+        if (position != null) 'position': position,
+        if (team != null) 'team': team,
+        if (groupId != null) 'group_id': groupId,
+        if (role != null) 'role': role.wire,
+        if (password != null && password.isNotEmpty) 'password': password,
+      },
+    );
     return Employee.fromJson(envelope.object);
   }
 
@@ -136,7 +145,8 @@ class EmployeeEndpoints {
   /// The person still has no enrolled face -- deactivation removed those rows --
   /// so [enrolFace] has to be run again before they can be recognised.
   Future<Employee> reactivate(int employeeId) async => Employee.fromJson(
-      (await _client.post('/employees/$employeeId/reactivate')).object);
+    (await _client.post('/employees/$employeeId/reactivate')).object,
+  );
 
   /// Enrol or replace this person's face from one frame. HR or admin.
   ///
@@ -179,8 +189,9 @@ class EmployeeEndpoints {
   /// on a kiosk.
   Future<void> evictFaceImage(int employeeId) async {
     for (final variant in FaceVariant.values) {
-      await NetworkImage(faceImageUrl(employeeId, variant: variant).toString())
-          .evict();
+      await NetworkImage(
+        faceImageUrl(employeeId, variant: variant).toString(),
+      ).evict();
     }
   }
 
@@ -192,15 +203,17 @@ class EmployeeEndpoints {
   Future<Uint8List> faceImage(
     int employeeId, {
     FaceVariant variant = FaceVariant.normal,
-  }) =>
-      _client.getImage('/employees/$employeeId/face',
-          query: {'variant': variant.wire});
+  }) => _client.getImage(
+    '/employees/$employeeId/face',
+    query: {'variant': variant.wire},
+  );
 
   /// The same image for a widget that fetches its own bytes. Pass
   /// [ApiClient.imageHeaders] with it -- the token is not accepted in the URL.
   Uri faceImageUrl(
     int employeeId, {
     FaceVariant variant = FaceVariant.normal,
-  }) =>
-      _client.imageUrl('/employees/$employeeId/face', {'variant': variant.wire});
+  }) => _client.imageUrl('/employees/$employeeId/face', {
+    'variant': variant.wire,
+  });
 }

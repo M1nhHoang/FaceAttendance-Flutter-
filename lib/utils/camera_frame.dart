@@ -29,6 +29,7 @@ import 'package:image/image.dart' as img;
 /// entitled to recycle those buffers the moment the stream callback returns.
 class _FrameJob {
   const _FrameJob({
+    this.bgra,
     required this.y,
     required this.u,
     required this.v,
@@ -40,6 +41,10 @@ class _FrameJob {
     required this.rotation,
     required this.quality,
   });
+
+  /// Set on iOS, where the stream is BGRA8888 rather than planar YUV. When it
+  /// is present the three plane views below are empty and unused.
+  final Uint8List? bgra;
 
   final Uint8List y;
   final Uint8List u;
@@ -81,12 +86,69 @@ Future<Uint8List?> encodePreviewFrame(
 }
 
 _FrameJob? _describe(CameraImage image, int rotation, int quality) {
-  // Only the three-plane YUV the Android stream delivers. iOS hands over BGRA
-  // and has never run this screen -- a kiosk is a wall-mounted Android tablet --
-  // so rather than carry an untested second path, that case returns null and
-  // the caller skips the frame.
-  if (image.planes.length < 3) return null;
   final planes = image.planes;
+
+  // NV21, which is what every Android screen now streams: one plane holding the
+  // luma rows followed by interleaved chroma, already destriped by the plugin.
+  // The detector cannot be given anything else -- see `utils/camera_input.dart`
+  // -- and this encoder reads the same frame, so it has to understand the same
+  // layout or enrolment trades a gate that never opens for an upload that never
+  // encodes.
+  //
+  // Expressed as the y/u/v views the encoder already expects rather than by
+  // teaching it a second addressing scheme. NV21 stores Cr before Cb, so `v`
+  // begins at the chroma base and `u` one byte after it, and both are walked
+  // with a pixel stride of 2.
+  if (planes.length == 1) {
+    final bytes = planes.first.bytes;
+    final luma = image.width * image.height;
+
+    // iOS streams BGRA8888: one plane, four bytes a pixel.
+    //
+    // The previous guard here tried to catch it by length and could not --
+    // BGRA is FOUR times the luma size, so `bytes.length < luma + 2` was never
+    // true and the frame was read as NV21 with a row stride of 4*width. The
+    // encoder then indexed past the end of the luma view and threw, the whole
+    // encode returned null, and the check-in screen uploaded nothing at all,
+    // silently, for ever. Android never saw it because Android streams NV21.
+    if (bytes.length >= luma * 4) {
+      return _FrameJob(
+        bgra: bytes,
+        y: Uint8List(0),
+        u: Uint8List(0),
+        v: Uint8List(0),
+        width: image.width,
+        height: image.height,
+        yRowStride: planes.first.bytesPerRow,
+        uvRowStride: 0,
+        uvPixelStride: 0,
+        rotation: rotation % 360,
+        quality: quality,
+      );
+    }
+
+    // Anything else single-plane that is too short to be NV21 is not a frame
+    // this encoder understands.
+    if (bytes.length < luma + 2) return null;
+    return _FrameJob(
+      y: Uint8List.sublistView(bytes, 0, luma),
+      u: Uint8List.sublistView(bytes, luma + 1),
+      v: Uint8List.sublistView(bytes, luma),
+      width: image.width,
+      height: image.height,
+      yRowStride: planes.first.bytesPerRow,
+      uvRowStride: image.width,
+      uvPixelStride: 2,
+      rotation: rotation % 360,
+      quality: quality,
+    );
+  }
+
+  // The three-plane YUV the stream used to deliver. iOS hands over BGRA and has
+  // never run this screen -- a kiosk is a wall-mounted Android tablet -- so
+  // rather than carry an untested second path, that case returns null and the
+  // caller skips the frame.
+  if (planes.length < 3) return null;
   return _FrameJob(
     y: planes[0].bytes,
     u: planes[1].bytes,
@@ -103,8 +165,26 @@ _FrameJob? _describe(CameraImage image, int rotation, int quality) {
 
 Uint8List _encode(_FrameJob job) {
   final rgb = Uint8List(job.width * job.height * 3);
-  final uvLimit = job.u.length - 1;
   var out = 0;
+
+  final bgra = job.bgra;
+  if (bgra != null) {
+    // Four bytes a pixel, blue first, and the row stride is read off the plane
+    // rather than assumed: iOS pads rows to a 16-byte boundary on some devices,
+    // so width*4 is not always the distance between rows.
+    for (var y = 0; y < job.height; y++) {
+      var i = y * job.yRowStride;
+      for (var x = 0; x < job.width; x++) {
+        rgb[out++] = bgra[i + 2];
+        rgb[out++] = bgra[i + 1];
+        rgb[out++] = bgra[i];
+        i += 4;
+      }
+    }
+    return _jpeg(job, rgb);
+  }
+
+  final uvLimit = job.u.length - 1;
 
   for (var y = 0; y < job.height; y++) {
     final yRow = y * job.yRowStride;
@@ -131,13 +211,19 @@ Uint8List _encode(_FrameJob job) {
     }
   }
 
+  return _jpeg(job, rgb);
+}
+
+/// The shared tail: pack the RGB, turn it upright, encode.
+Uint8List _jpeg(_FrameJob job, Uint8List rgb) {
   final frame = img.Image.fromBytes(
     width: job.width,
     height: job.height,
     bytes: rgb.buffer,
     numChannels: 3,
   );
-  final upright =
-      job.rotation == 0 ? frame : img.copyRotate(frame, angle: job.rotation);
+  final upright = job.rotation == 0
+      ? frame
+      : img.copyRotate(frame, angle: job.rotation);
   return img.encodeJpg(upright, quality: job.quality);
 }

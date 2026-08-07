@@ -8,6 +8,7 @@ export '../theme/app_colors.dart';
 export '../theme/app_dimens.dart';
 export '../theme/app_typography.dart';
 export 'auth_image.dart';
+export 'camera_scene.dart';
 export 'az/az_avatar.dart';
 export 'az/az_background.dart';
 export 'az/az_bottom_nav.dart';

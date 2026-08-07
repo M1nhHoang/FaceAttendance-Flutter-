@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api.dart';
+import '../config/remembered_login.dart';
 import '../main.dart'; // FCMService
 import '../pages/server_config_page.dart';
 import '../pages/station_setup_page.dart';
@@ -29,8 +29,6 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  static const _rememberedNameKey = 'fa_remembered_login_name';
-
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _passwordFocus = FocusNode();
@@ -44,7 +42,7 @@ class _LoginPageState extends State<LoginPage> {
   void initState() {
     super.initState();
     FCMService.initFCM();
-    _restoreRememberedName();
+    _restoreRemembered();
   }
 
   @override
@@ -55,17 +53,27 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  /// "Nhớ tôi" remembers the login name, never the password.
+  /// Put back what "Ghi nhớ đăng nhập" was told to keep.
   ///
-  /// A shared handset in a factory corridor is the normal case for this app, so
-  /// the thing worth saving is the typing, not the authentication.
-  Future<void> _restoreRememberedName() async {
-    final prefs = await SharedPreferences.getInstance();
-    final name = prefs.getString(_rememberedNameKey);
-    if (name == null || name.isEmpty || !mounted) return;
+  /// Reaching this screen at all means one of three things happened: the box was
+  /// never ticked, the token expired, or somebody signed out. Only the middle one
+  /// should still hold a password, and [RememberedLogin] is what draws that
+  /// distinction -- see the note on its [RememberedLogin.forgetPassword].
+  Future<void> _restoreRemembered() async {
+    final remembered = RememberedLogin.instance;
+    final name = await remembered.readName();
+    // Only when the box is still ticked. After a sign-out the password has
+    // already been deleted, so this would be a keystore round trip that can only
+    // return null.
+    final password = remembered.enabled
+        ? await remembered.readPassword()
+        : null;
+
+    if (!mounted || (name == null && password == null)) return;
     setState(() {
-      _usernameController.text = name;
-      _remember = true;
+      if (name != null) _usernameController.text = name;
+      if (password != null) _passwordController.text = password;
+      _remember = remembered.enabled;
     });
   }
 
@@ -88,14 +96,17 @@ class _LoginPageState extends State<LoginPage> {
         password: _passwordController.text.trim(),
       );
 
-      final prefs = await SharedPreferences.getInstance();
+      // Credentials the server has just accepted, which is the only kind worth
+      // keeping -- and the reason this sits after the call rather than before it.
       if (_remember) {
-        await prefs.setString(
-          _rememberedNameKey,
-          _usernameController.text.trim(),
+        await RememberedLogin.instance.save(
+          name: _usernameController.text.trim(),
+          password: _passwordController.text.trim(),
         );
       } else {
-        await prefs.remove(_rememberedNameKey);
+        // Unticking has to take back what ticking gave, rather than merely
+        // decline to add anything new.
+        await RememberedLogin.instance.forget();
       }
 
       if (!mounted) return;
@@ -222,6 +233,13 @@ class _LoginPageState extends State<LoginPage> {
       ),
       child: Form(
         key: _formKey,
+        // No AutofillGroup, deliberately. The app remembers the credentials
+        // itself -- see [RememberedLogin] -- so wiring the platform manager up
+        // as well would put a second copy of the password in the device owner's
+        // account and raise a "Save password?" prompt for something already
+        // saved. The `autofillHints` below stay: they let a manager somebody has
+        // set up on their own fill the boxes, which costs nothing and stores
+        // nothing.
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -243,7 +261,11 @@ class _LoginPageState extends State<LoginPage> {
               controller: _passwordController,
               focusNode: _passwordFocus,
               label: 'Mật khẩu',
-              hint: '••••••••',
+              // Worded, not dotted. A row of bullets in the placeholder slot
+              // reads as a password already sitting in the box -- the field is
+              // obscured, so filled and empty then look identical -- and it is
+              // the one field on this form that said nothing about itself.
+              hint: 'Nhập mật khẩu',
               obscure: true,
               enabled: !_isLoading,
               textInputAction: TextInputAction.done,
@@ -271,7 +293,9 @@ class _LoginPageState extends State<LoginPage> {
                         : () => setState(() => _remember = !_remember),
                     borderRadius: BorderRadius.circular(AppRadius.xs),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: AppSpace.md),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: AppSpace.md,
+                      ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [

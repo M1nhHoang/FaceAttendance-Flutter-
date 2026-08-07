@@ -7,11 +7,23 @@
 /// is carried here rather than flattened into a bool.
 library;
 
+import 'vi_messages.dart';
+
 class ApiException implements Exception {
-  /// The message the server put in `error`, or a description of a transport
-  /// failure. Safe to show: the server deliberately returns a generic string for
-  /// unhandled errors instead of a stack trace.
-  final String message;
+  /// Exactly what the server put in `error`, in the English it was written in.
+  ///
+  /// Kept because decisions must not be made on translated text: see
+  /// [isNoFaceEnrolled], and `vi_messages.dart` for why the translation lives at
+  /// this boundary rather than at each screen.
+  final String rawMessage;
+
+  /// The message to show somebody, in Vietnamese.
+  ///
+  /// Safe to show: the server deliberately returns a generic string for
+  /// unhandled errors instead of a stack trace. Screens print this directly, so
+  /// translating here is what keeps English out of the interface without asking
+  /// twenty call sites to remember.
+  String get message => viMessage(rawMessage);
 
   /// HTTP status, or null when the request never reached the server.
   final int? statusCode;
@@ -19,11 +31,11 @@ class ApiException implements Exception {
   /// Set when the failure happened below HTTP -- no route, DNS, timeout.
   final bool isNetwork;
 
-  const ApiException(this.message, {this.statusCode, this.isNetwork = false});
+  const ApiException(this.rawMessage, {this.statusCode, this.isNetwork = false});
 
-  const ApiException.network(this.message)
-      : statusCode = null,
-        isNetwork = true;
+  const ApiException.network(this.rawMessage)
+    : statusCode = null,
+      isNetwork = true;
 
   /// The session token is missing, expired, or names a deactivated account.
   /// The only correct response is to sign in again -- retrying will not help.
@@ -46,6 +58,17 @@ class ApiException implements Exception {
 
   /// Station check-in is not configured on this server (no STATION_SHARED_KEY).
   bool get isStationDisabled => statusCode == 503;
+
+  /// This account has no enrolled face, so no frame will ever be recognised.
+  ///
+  /// A 422 at a camera is normally transient -- hold still, move into the light
+  /// -- and the check-in screen answers it by encouraging the person and trying
+  /// again a second later. This one is terminal: standing there longer cannot
+  /// help, and only HR can put it right. Without separating it, the screen sat
+  /// in a loop telling somebody with no enrolled face that their face had been
+  /// recognised and to hold still.
+  bool get isNoFaceEnrolled =>
+      isUnprocessable && meansNoFaceEnrolled(rawMessage);
 
   @override
   String toString() => statusCode == null

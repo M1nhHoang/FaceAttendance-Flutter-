@@ -117,7 +117,8 @@ class _ConfigTimePageState extends State<ConfigTimePage>
 
     try {
       final groups = await Api.policies.groups();
-      final groupId = _groupId ??
+      final groupId =
+          _groupId ??
           (groups.where((group) => group.isDefault).firstOrNull ??
                   groups.firstOrNull)
               ?.id;
@@ -125,7 +126,8 @@ class _ConfigTimePageState extends State<ConfigTimePage>
 
       // Superseded rows come back too -- that is the point of keeping them -- so
       // the one in force is the one with no end date.
-      final current = policies.where((policy) => policy.isCurrent).firstOrNull ??
+      final current =
+          policies.where((policy) => policy.isCurrent).firstOrNull ??
           policies.firstOrNull;
 
       if (!mounted) return;
@@ -461,7 +463,8 @@ class _ConfigTimePageState extends State<ConfigTimePage>
               value: _minWorkedMinutes,
               onChanged: (value) => setState(() => _minWorkedMinutes = value),
               // The trade-off this figure now carries, said where it is set.
-              help: 'Tính từ lượt chấm đầu đến lượt cuối, gồm cả thời gian ra ngoài',
+              help:
+                  'Tính từ lượt chấm đầu đến lượt cuối, gồm cả thời gian ra ngoài',
             ),
             const SizedBox(height: AppSpace.lg),
             _NumberField(
@@ -676,8 +679,7 @@ class _ConfigTimePageState extends State<ConfigTimePage>
             padding: EdgeInsets.zero,
             children: [
               for (var i = 0; i < _devices.length; i++) ...[
-                if (i > 0)
-                  const Divider(indent: AppSpace.lg + _deviceIconBox),
+                if (i > 0) const Divider(indent: AppSpace.lg + _deviceIconBox),
                 _deviceRow(_devices[i]),
               ],
             ],
@@ -705,7 +707,7 @@ class _ConfigTimePageState extends State<ConfigTimePage>
       subtitle: Text(
         device.hasEverReported
             ? 'Lần cuối: '
-                '${DateFormat('dd/MM HH:mm').format(device.lastSeenAt!)}'
+                  '${DateFormat('dd/MM HH:mm').format(device.lastSeenAt!)}'
             : 'Chưa từng gửi lượt chấm',
         style: AppText.meta,
       ),

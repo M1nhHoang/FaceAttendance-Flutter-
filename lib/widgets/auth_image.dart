@@ -25,6 +25,14 @@ class AuthImage extends StatelessWidget {
   /// either way, so a slow network does not flash a wrong-looking identity.
   final Widget? fallback;
 
+  /// Take the space given instead of a [size]-square box.
+  ///
+  /// Every other use here is a thumbnail with a width the row has already
+  /// budgeted for, which is why [size] is normally both dimensions. A frame
+  /// being examined is the opposite case: its own proportions are the content,
+  /// and the parent decides how much room that gets.
+  final bool expand;
+
   const AuthImage({
     super.key,
     required this.url,
@@ -33,6 +41,7 @@ class AuthImage extends StatelessWidget {
     this.fallbackIcon = Icons.person,
     this.circle = true,
     this.fallback,
+    this.expand = false,
   });
 
   /// The enrolled face of one employee.
@@ -42,14 +51,13 @@ class AuthImage extends StatelessWidget {
     double size = 48,
     bool circle = true,
     Widget? fallback,
-  }) =>
-      AuthImage(
-        key: key,
-        url: Api.employees.faceImageUrl(employeeId),
-        size: size,
-        circle: circle,
-        fallback: fallback,
-      );
+  }) => AuthImage(
+    key: key,
+    url: Api.employees.faceImageUrl(employeeId),
+    size: size,
+    circle: circle,
+    fallback: fallback,
+  );
 
   /// The enrolled face of somebody a kiosk has just checked in.
   ///
@@ -61,14 +69,13 @@ class AuthImage extends StatelessWidget {
     double size = 48,
     bool circle = true,
     Widget? fallback,
-  }) =>
-      AuthImage(
-        key: key,
-        url: Api.attendance.stationFaceUrl(employeeId),
-        size: size,
-        circle: circle,
-        fallback: fallback,
-      );
+  }) => AuthImage(
+    key: key,
+    url: Api.attendance.stationFaceUrl(employeeId),
+    size: size,
+    circle: circle,
+    fallback: fallback,
+  );
 
   /// The evidence photo behind one check.
   factory AuthImage.check(
@@ -77,23 +84,42 @@ class AuthImage extends StatelessWidget {
     double size = 48,
     bool circle = true,
     Widget? fallback,
-  }) =>
-      AuthImage(
-        key: key,
-        url: Api.attendance.checkPhotoUrl(logId),
-        size: size,
-        circle: circle,
-        fallbackIcon: Icons.photo_camera_outlined,
-        fallback: fallback,
-      );
+  }) => AuthImage(
+    key: key,
+    url: Api.attendance.checkPhotoUrl(logId),
+    size: size,
+    circle: circle,
+    fallbackIcon: Icons.photo_camera_outlined,
+    fallback: fallback,
+  );
+
+  /// The whole scene behind one check, drawn to fit whatever space it is given.
+  ///
+  /// [expand] rather than a [size], because this one is looked AT rather than
+  /// glanced at in a row: the point of keeping the background is that somebody
+  /// can study it, and squaring a 4:3 frame into a 48-pixel disc would throw
+  /// away the same edges the crop already threw away once.
+  factory AuthImage.checkFrame(
+    int logId, {
+    Key? key,
+    Widget? fallback,
+  }) => AuthImage(
+    key: key,
+    url: Api.attendance.checkFrameUrl(logId),
+    expand: true,
+    fit: BoxFit.contain,
+    circle: false,
+    fallbackIcon: Icons.image_not_supported_outlined,
+    fallback: fallback,
+  );
 
   @override
   Widget build(BuildContext context) {
     final image = Image.network(
       url.toString(),
       headers: Api.client.imageHeaders,
-      width: size,
-      height: size,
+      width: expand ? null : size,
+      height: expand ? null : size,
       fit: fit,
       // Not an error state the user needs to see: there is simply no photo.
       errorBuilder: (context, error, stack) => _placeholder(),
@@ -107,11 +133,17 @@ class AuthImage extends StatelessWidget {
     if (!spinning && fallback != null) {
       // Sized by the caller. It still gets clipped by the ClipOval above, so a
       // square fallback cannot poke out of a round avatar.
-      return SizedBox(width: size, height: size, child: fallback);
+      return expand
+          ? Center(child: fallback)
+          : SizedBox(width: size, height: size, child: fallback);
     }
+    // In [expand] mode the box has no size of its own to draw, so the glyph is
+    // given a fixed one rather than a fraction of a `size` that is not in use.
+    final glyph = expand ? 48.0 : size * 0.6;
+    final spinner = expand ? 32.0 : size * 0.4;
     return Container(
-      width: size,
-      height: size,
+      width: expand ? null : size,
+      height: expand ? null : size,
       // Opaque on purpose: these sit on lavender and photographic backgrounds,
       // and a translucent disc lets the backdrop show through behind the
       // spinner.
@@ -119,11 +151,11 @@ class AuthImage extends StatelessWidget {
       alignment: Alignment.center,
       child: spinning
           ? SizedBox(
-              width: size * 0.4,
-              height: size * 0.4,
+              width: spinner,
+              height: spinner,
               child: const CircularProgressIndicator(strokeWidth: 2),
             )
-          : Icon(fallbackIcon, size: size * 0.6, color: AppColors.inkFaint),
+          : Icon(fallbackIcon, size: glyph, color: AppColors.inkFaint),
     );
   }
 }

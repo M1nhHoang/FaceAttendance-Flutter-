@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../api/api.dart';
 import '../utils/camera_frame.dart';
+import '../utils/camera_input.dart';
 import '../widgets/widgets.dart';
 
 /// Enrol one person's face. HR or admin.
@@ -61,6 +62,21 @@ class _AddUserPageState extends State<AddUserPage> {
   /// the vector everything else is compared against for as long as the person
   /// works here. A bad one degrades every check they ever make.
   static const double _minFaceWidthFraction = 0.28;
+
+  /// And a face wider than this fills the frame, which is its own failure.
+  ///
+  /// The server's detector loses a face entirely once it outgrows the frame:
+  /// measured against production's own buffalo_l pack, det_score decays from
+  /// 0.85 through 0.59 as the face approaches the edges and then drops to no
+  /// detection at all. `detect_for_enrolment` would pad a tight crop and try
+  /// again, but only for images 512px or smaller, and a preview frame is 720
+  /// wide -- so the retry never fires and the enrolment simply fails.
+  ///
+  /// Deliberately generous. Nobody has yet been blocked by leaning in -- the
+  /// complaint this release fixes was the opposite, a gate that never opened --
+  /// and a threshold set too tight would invent the refusal it is meant to
+  /// prevent. This only fires when the face genuinely dominates the frame.
+  static const double _maxFaceWidthFraction = 0.85;
 
   /// How far off straight the head may be, in degrees. The recogniser aligns on
   /// landmarks and copes with a little, but a three-quarter view enrolled as
@@ -138,10 +154,13 @@ class _AddUserPageState extends State<AddUserPage> {
         frontCamera,
         ResolutionPreset.medium,
         enableAudio: false,
-        // The stream is what the readiness check reads, and ML Kit wants these
-        // formats. Left to the platform default it is whatever the plugin picks.
+        // NV21 on Android, and it has to be NV21: ML Kit's Android bridge reads
+        // every frame as NV21 no matter what it is told, so asking for yuv420
+        // and stitching the planes by hand only worked on devices that pad no
+        // rows. Requesting it here makes the plugin do the destriping properly.
+        // See `utils/camera_input.dart`.
         imageFormatGroup: Platform.isAndroid
-            ? ImageFormatGroup.yuv420
+            ? ImageFormatGroup.nv21
             : ImageFormatGroup.bgra8888,
       );
       await controller.initialize();
@@ -227,14 +246,15 @@ class _AddUserPageState extends State<AddUserPage> {
     // that is already being enrolled.
     if (_isDetecting || _isSending || _shot != null || !mounted) return;
     final now = DateTime.now();
-    if (now.difference(_lastDetectionAt).inMilliseconds < _detectionIntervalMs) {
+    if (now.difference(_lastDetectionAt).inMilliseconds <
+        _detectionIntervalMs) {
       return;
     }
     _lastDetectionAt = now;
     _isDetecting = true;
 
     try {
-      final input = _toInputImage(image);
+      final input = inputImageFromCamera(image, _sensorOrientation);
       if (input == null) return;
       final faces = await _detector.processImage(input);
       if (!mounted) return;
@@ -263,9 +283,10 @@ class _AddUserPageState extends State<AddUserPage> {
     if (faces.length > 1) return _ReadyStage.crowded;
 
     final face = faces.first;
-    if (frameWidth > 0 &&
-        face.boundingBox.width < frameWidth * _minFaceWidthFraction) {
-      return _ReadyStage.tooFar;
+    if (frameWidth > 0) {
+      final fraction = face.boundingBox.width / frameWidth;
+      if (fraction < _minFaceWidthFraction) return _ReadyStage.tooFar;
+      if (fraction > _maxFaceWidthFraction) return _ReadyStage.tooClose;
     }
 
     // Null on a detector build that does not report the angle; absent evidence
@@ -275,29 +296,6 @@ class _AddUserPageState extends State<AddUserPage> {
     if (yaw > _maxYaw || roll > _maxRoll) return _ReadyStage.turned;
 
     return _ReadyStage.ready;
-  }
-
-  InputImage? _toInputImage(CameraImage image) {
-    final buffer = WriteBuffer();
-    for (final plane in image.planes) {
-      buffer.putUint8List(plane.bytes);
-    }
-    final format = InputImageFormatValue.fromRawValue(image.format.raw);
-    final rotation =
-        InputImageRotationValue.fromRawValue(_sensorOrientation);
-    if (format == null || rotation == null) return null;
-
-    return InputImage.fromBytes(
-      bytes: buffer.done().buffer.asUint8List(),
-      metadata: InputImageMetadata(
-        size: Size(image.width.toDouble(), image.height.toDouble()),
-        rotation: rotation,
-        format: format,
-        bytesPerRow: image.planes.isNotEmpty
-            ? image.planes.first.bytesPerRow
-            : image.width,
-      ),
-    );
   }
 
   /// Message and severity move together: a message left beside the previous
@@ -360,21 +358,18 @@ class _AddUserPageState extends State<AddUserPage> {
       if (!mounted) return;
       setState(() {
         _isSending = false;
-        _setStatus(
-          _EnrolStatus.failed,
-          switch (error) {
-            // 409: the frame is fine and retaking it will not help. This face
-            // already belongs to somebody on the roster, and the server names
-            // them in the message so HR can go and look rather than guess.
-            final e when e.isConflict =>
-              'Khuôn mặt này đã được đăng ký cho người khác — ${e.message}. '
-                  'Hãy kiểm tra lại danh sách nhân viên trước khi đăng ký.',
-            // 422 is the framing one: no face, or more than one.
-            final e when e.isUnprocessable =>
-              '${e.message}. Chỉ để một người trong khung hình.',
-            _ => error.message,
-          },
-        );
+        _setStatus(_EnrolStatus.failed, switch (error) {
+          // 409: the frame is fine and retaking it will not help. This face
+          // already belongs to somebody on the roster, and the server names
+          // them in the message so HR can go and look rather than guess.
+          final e when e.isConflict =>
+            'Khuôn mặt này đã được đăng ký cho người khác — ${e.message}. '
+                'Hãy kiểm tra lại danh sách nhân viên trước khi đăng ký.',
+          // 422 is the framing one: no face, or more than one.
+          final e when e.isUnprocessable =>
+            '${e.message}. Chỉ để một người trong khung hình.',
+          _ => error.message,
+        });
       });
     }
   }
@@ -390,15 +385,16 @@ class _AddUserPageState extends State<AddUserPage> {
     if (_isSending || _shot != null) return;
     final frame = _readyFrame;
     if (frame == null || !_stage.isReady) {
-      setState(
-        () => _setStatus(_EnrolStatus.failed, _stage.text),
-      );
+      setState(() => _setStatus(_EnrolStatus.failed, _stage.text));
       return;
     }
 
     setState(() {
       _isSending = true;
-      _setStatus(_EnrolStatus.pending, 'Đã chụp xong. Đang gửi lên máy chủ ...');
+      _setStatus(
+        _EnrolStatus.pending,
+        'Đã chụp xong. Đang gửi lên máy chủ ...',
+      );
     });
 
     // Before the encode, not after it. Everything below this line takes time an
@@ -644,7 +640,32 @@ class _AddUserPageState extends State<AddUserPage> {
     if (controller == null || !controller.value.isInitialized) {
       return const ColoredBox(color: AppColors.ink);
     }
-    return CameraPreview(controller);
+    // `contain`, not `cover`, and not the bare CameraPreview this replaces.
+    //
+    // Bare, it inherited the tight constraints of the expanded Stack above, and
+    // a tight box defeats the AspectRatio that CameraPreview wraps itself in --
+    // so the sensor frame was stretched to whatever shape the viewfinder slot
+    // happened to be. The two check-in screens had the same fault and it made
+    // faces up to 47% too tall.
+    //
+    // But this screen must not crop either, for the reason the doc comment
+    // above gives: the operator has to see the whole frame the server is about
+    // to judge, including the colleague standing behind the subject who is
+    // going to turn this into a 422. `contain` is what satisfies both -- every
+    // pixel of the frame, in its true proportions, letterboxed into the slot.
+    final rotated = rotatedPreviewSize(controller);
+    return ColoredBox(
+      color: AppColors.ink,
+      child: FittedBox(
+        fit: BoxFit.contain,
+        alignment: Alignment.center,
+        child: SizedBox(
+          width: rotated.width,
+          height: rotated.height,
+          child: CameraPreview(controller),
+        ),
+      ),
+    );
   }
 
   /// What is happening to the photograph, said over the photograph.
@@ -700,21 +721,28 @@ class _AddUserPageState extends State<AddUserPage> {
                   SizedBox(
                     height: 40,
                     width: 40,
-                    child: CircularProgressIndicator(strokeWidth: 3, color: tone),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      color: tone,
+                    ),
                   ),
                 const SizedBox(height: AppSpace.lg),
                 Text(
                   title,
                   textAlign: TextAlign.center,
-                  style: AppText.scaled(AppText.headingSm, isTablet)
-                      .copyWith(color: tone),
+                  style: AppText.scaled(
+                    AppText.headingSm,
+                    isTablet,
+                  ).copyWith(color: tone),
                 ),
                 const SizedBox(height: AppSpace.xs),
                 Text(
                   detail,
                   textAlign: TextAlign.center,
-                  style: AppText.scaled(AppText.prose, isTablet)
-                      .copyWith(color: Colors.white),
+                  style: AppText.scaled(
+                    AppText.prose,
+                    isTablet,
+                  ).copyWith(color: Colors.white),
                 ),
               ],
             ),
@@ -880,8 +908,10 @@ class _AddUserPageState extends State<AddUserPage> {
               Flexible(
                 child: Text(
                   stage.text,
-                  style: AppText.scaled(AppText.prose, isTablet)
-                      .copyWith(color: accent),
+                  style: AppText.scaled(
+                    AppText.prose,
+                    isTablet,
+                  ).copyWith(color: accent),
                 ),
               ),
             ],
@@ -1013,9 +1043,7 @@ class _AddUserPageState extends State<AddUserPage> {
                   : Icon(
                       Icons.camera_alt_outlined,
                       size: 28,
-                      color: armed
-                          ? AppColors.onAction
-                          : AppColors.inkDisabled,
+                      color: armed ? AppColors.onAction : AppColors.inkDisabled,
                     ),
             ),
           ),
@@ -1056,11 +1084,9 @@ class _Shot {
 /// thing to change, and only one of them lets the shutter fire.
 enum _ReadyStage {
   starting('Đang khởi động camera ...', Icons.hourglass_empty_outlined),
-  searching(
-    'Đưa khuôn mặt vào giữa khung hình',
-    Icons.center_focus_weak,
-  ),
+  searching('Đưa khuôn mặt vào giữa khung hình', Icons.center_focus_weak),
   tooFar('Đưa mặt lại gần camera hơn', Icons.zoom_in),
+  tooClose('Đưa mặt ra xa hơn một chút', Icons.zoom_out),
   turned('Nhìn thẳng vào camera', Icons.face_retouching_off),
   crowded('Chỉ để một người trong khung hình', Icons.groups_outlined),
   ready('Đã sẵn sàng đăng ký', Icons.check_circle_outline);

@@ -3,11 +3,14 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'api/api.dart';
+import 'config/remembered_login.dart';
 import 'login_page/login_page.dart';
 import 'pages/home_page.dart';
 import 'shell/app_shell.dart';
 import 'theme/app_theme.dart';
 import 'utils/app_logger.dart';
+import 'utils/route_observer.dart';
+
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
     FlutterLocalNotificationsPlugin();
 
@@ -59,8 +62,10 @@ Future<void> main() async {
   // login screen if a request is ever answered with 401. One place handles that,
   // so no screen has to inspect a status code to notice it has been signed out.
   await Api.bootstrap(
-    onSignedOut: () => navigatorKey.currentState
-        ?.pushNamedAndRemoveUntil('/login', (route) => false),
+    onSignedOut: () => navigatorKey.currentState?.pushNamedAndRemoveUntil(
+      '/login',
+      (route) => false,
+    ),
   );
 
   runApp(const MyApp());
@@ -73,6 +78,9 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: navigatorKey,
+      // Without this the camera screens' `didPopNext` never fires and they come
+      // back from another route with a dead preview. See `utils/route_observer.dart`.
+      navigatorObservers: [routeObserver],
       title: 'AZ Vision',
       theme: AppTheme.build(),
       home: const AppInitializer(),
@@ -95,9 +103,22 @@ class MyApp extends StatelessWidget {
 /// Decides which screen the app opens on.
 ///
 /// A provisioned kiosk goes straight to the station screen and never sees a
-/// login: it has no account to sign in with. Everyone else lands on the login
-/// screen -- a stored session is not trusted here, because only the server can
-/// say whether the token is still good, and it will answer 401 if it is not.
+/// login: it has no account to sign in with.
+///
+/// For everyone else this used to be the sign-in screen unconditionally, on the
+/// reasoning that only the server can say whether a stored token is still good.
+/// That is true and it is still true -- but it made "Ghi nhớ đăng nhập" mean
+/// almost nothing, because the box was ticked and the app still asked for a
+/// password on every launch. It now opens on the shell when there is a stored
+/// session AND the box asked for it, which is the whole of what the setting was
+/// understood to promise.
+///
+/// The token is still not trusted, only opened on. If it has expired or the
+/// account was deactivated, the shell's first request comes back 401, the
+/// handler installed by `Api.bootstrap` clears the session and routes to
+/// `/login` -- and the saved password is still there to fill the form, because a
+/// 401 does not withdraw it. What that costs is a frame or two of the shell
+/// before the bounce; what it buys is not retyping a password every morning.
 ///
 /// There is no server-configuration gate in front of this. The address has a
 /// build-time default -- see `AppConfig` -- so a fresh install has a server to
@@ -111,6 +132,13 @@ class AppInitializer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (Api.isKiosk) return const MyHomePage(title: 'Máy chấm công');
+    // Both, not either. A session alone is not consent to skip the sign-in
+    // screen -- signing out clears the flag as well as the token, so an account
+    // that was signed out of never walks past this even if a token somehow
+    // survived.
+    if (Api.isSignedIn && RememberedLogin.instance.enabled) {
+      return const AppShell();
+    }
     return const LoginPage();
   }
 }

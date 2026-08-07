@@ -22,12 +22,15 @@ class DeviceEndpoints {
     String? label,
     String? location,
   }) async {
-    final envelope = await _client.post('/devices', body: {
-      'device_code': deviceCode.trim(),
-      'kind': kind.wire,
-      if (label != null && label.isNotEmpty) 'label': label,
-      if (location != null && location.isNotEmpty) 'location': location,
-    });
+    final envelope = await _client.post(
+      '/devices',
+      body: {
+        'device_code': deviceCode.trim(),
+        'kind': kind.wire,
+        if (label != null && label.isNotEmpty) 'label': label,
+        if (location != null && location.isNotEmpty) 'location': location,
+      },
+    );
     return Device.fromJson(envelope.object);
   }
 
@@ -42,11 +45,14 @@ class DeviceEndpoints {
     String? label,
     String? location,
   }) async {
-    final envelope = await _client.patch('/devices/$deviceId', body: {
-      if (isActive != null) 'is_active': isActive,
-      if (label != null) 'label': label,
-      if (location != null) 'location': location,
-    });
+    final envelope = await _client.patch(
+      '/devices/$deviceId',
+      body: {
+        if (isActive != null) 'is_active': isActive,
+        if (label != null) 'label': label,
+        if (location != null) 'location': location,
+      },
+    );
     return Device.fromJson(envelope.object);
   }
 
@@ -56,9 +62,10 @@ class DeviceEndpoints {
   /// as a violation: an unnoticed outage at the door people leave by looks exactly
   /// like everybody forgetting to check out.
   Future<DeviceHealth> health({int minutes = 30}) async {
-    final envelope = await _client.get('/devices/health', query: {
-      'minutes': minutes,
-    });
+    final envelope = await _client.get(
+      '/devices/health',
+      query: {'minutes': minutes},
+    );
     return DeviceHealth.fromJson(envelope.object);
   }
 }
