@@ -135,13 +135,23 @@ Hai capability này phải để Xcode tự thêm, vì nó sinh file entitlement
 
 ## Bước 7 — Đối chiếu build number
 
-`pubspec.yaml` dùng chung một build number cho cả hai store, nên phải vượt cả hai.
-
 1. https://appstoreconnect.apple.com → **My Apps** → **Face Attendance**
 2. Tab **TestFlight** → xem cột **Build**, lấy số lớn nhất
-3. Đối chiếu với `version:` trong `pubspec.yaml` — phần sau dấu `+` phải lớn hơn số đó
+3. Phần sau dấu `+` trong `version:` của `pubspec.yaml` phải **lớn hơn** số đó
 
-Làm tương tự với versionCode bên Play Console nếu định phát hành cả Android.
+Đã kiểm tra ngày 2026-08-07: bản **1.0.2 dùng đến build 12** (build 11 và 12, cả hai đã hết
+hạn TestFlight — bình thường, build TestFlight hết hạn sau 90 ngày). Số build chạy **liên
+tục xuyên suốt** 1.0.0 → 1.0.1 → 1.0.2 chứ không đếm lại từ đầu mỗi phiên bản, nên bản này
+là **13**. `pubspec.yaml` đã đặt sẵn `1.0.3+13`.
+
+> **Android lấy version từ chỗ khác.** `android/app/build.gradle.kts` đọc
+> `flutter.versionCode` / `flutter.versionName` trong **`android/local.properties`**, và
+> giá trị đó **thắng** `pubspec.yaml`. File này bị gitignore nên mỗi máy một khác, và bản
+> clone mới thì không có file này, lúc đó Gradle mặc định về `1` / `1.0.0`.
+>
+> Truyền `--build-number` cho `flutter build apk` cũng **không** ghi đè được. Nên trước mỗi
+> lần build Android phải mở `android/local.properties` kiểm tra hai dòng đó khớp
+> `pubspec.yaml`, rồi đối chiếu tiếp với versionCode đang sống trên Play Console.
 
 ## Bước 8 — Build và upload
 
