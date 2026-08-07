@@ -1,0 +1,82 @@
+# Matches IPHONEOS_DEPLOYMENT_TARGET in Runner.xcodeproj and MinimumOSVersion in
+# Flutter/AppFrameworkInfo.plist, and it is the floor the dependencies impose:
+# firebase_core 4.x pulls the Firebase Apple SDK, and google_mlkit_face_detection
+# pulls ML Kit, neither of which builds against anything older. 16.0 is also what
+# the live App Store listing already declares, so raising it strands no one.
+platform :ios, '16.0'
+
+# CocoaPods analytics sends network stats synchronously, delaying every build.
+ENV['COCOAPODS_DISABLE_STATS'] = 'true'
+
+project 'Runner', {
+  'Debug' => :debug,
+  'Profile' => :release,
+  'Release' => :release,
+}
+
+def flutter_root
+  generated_xcode_build_settings_path = File.expand_path(File.join('..', 'Flutter', 'Generated.xcconfig'), __FILE__)
+  unless File.exist?(generated_xcode_build_settings_path)
+    raise "#{generated_xcode_build_settings_path} must exist. If you're running pod install manually, make sure flutter pub get is executed first"
+  end
+
+  File.foreach(generated_xcode_build_settings_path) do |line|
+    matches = line.match(/FLUTTER_ROOT\=(.*)/)
+    return matches[1].strip if matches
+  end
+  raise "FLUTTER_ROOT not found in #{generated_xcode_build_settings_path}. Try deleting Generated.xcconfig, then run flutter pub get"
+end
+
+require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
+
+flutter_ios_podfile_setup
+
+target 'Runner' do
+  use_frameworks!
+  use_modular_headers!
+
+  flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+  target 'RunnerTests' do
+    inherit! :search_paths
+  end
+end
+
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    flutter_additional_ios_build_settings(target)
+
+    target.build_configurations.each do |config|
+      # permission_handler compiles every permission strategy it ships unless it
+      # is told otherwise, and each one drags in the matching Apple framework.
+      # App Review runs a static scan over the binary and rejects a build that
+      # references, say, the Contacts API with no NSContactsUsageDescription to
+      # justify it - a rejection that is baffling from the Dart side, because the
+      # app never asks for contacts.
+      #
+      # So the list below is exhaustive and mostly zeros: only what lib/ actually
+      # requests is enabled. Turning one on here means adding its NS*Usage-
+      # Description to Info.plist in the same commit, or the app dies at the call
+      # site instead.
+      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= ['$(inherited)']
+      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] += [
+        'PERMISSION_CAMERA=1',              # Permission.camera - face check-in and enrolment
+        'PERMISSION_LOCATION=1',            # Permission.locationWhenInUse - stamps the check-in
+        'PERMISSION_PHOTOS=1',              # image_picker gallery, for the employee avatar
+
+        'PERMISSION_EVENTS=0',
+        'PERMISSION_EVENTS_FULL_ACCESS=0',
+        'PERMISSION_REMINDERS=0',
+        'PERMISSION_CONTACTS=0',
+        'PERMISSION_MICROPHONE=0',
+        'PERMISSION_SPEECH_RECOGNIZER=0',
+        'PERMISSION_NOTIFICATIONS=0',
+        'PERMISSION_MEDIA_LIBRARY=0',
+        'PERMISSION_SENSORS=0',
+        'PERMISSION_BLUETOOTH=0',
+        'PERMISSION_APP_TRACKING_TRANSPARENCY=0',
+        'PERMISSION_CRITICAL_ALERTS=0',
+        'PERMISSION_ASSISTANT=0',
+      ]
+    end
+  end
+end

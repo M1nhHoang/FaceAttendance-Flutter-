@@ -3,7 +3,10 @@ description: A new Flutter project.
 
 publish_to: 'none'
 
-version: 1.0.0+2
+# Must clear what each store already has: the App Store listing is on 1.0.2 and
+# Play has its own live versionCode. The build number is shared by both, so it is
+# set well clear of either - confirm both consoles before uploading.
+version: 1.0.3+10
 
 environment:
   sdk: ^3.8.1
