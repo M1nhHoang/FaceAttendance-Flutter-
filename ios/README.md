@@ -11,16 +11,50 @@ Quy trình đầy đủ để build và đẩy một bản cập nhật của **
 | App Store ID | `6759900650` |
 | Tài khoản Apple | AZVISION TECHNOLOGY JOINT STOCK COMPANY (Organization) |
 | Firebase project | `faceattendance-9fe8d` (số hiệu `41472570894`) |
-| iOS tối thiểu | 16.0 |
+| iOS tối thiểu (deployment target) | 16.0 |
+| macOS để build | **Sequoia 15.6** trở lên |
+| Xcode để build | **26.3** — bắt buộc từ 28/04/2026, xem bước 1 |
 
 Bundle ID hai nền tảng khác nhau một chữ `face`. Build nhầm thì Apple coi là app khác và
 từ chối, nên kiểm tra lại mỗi lần trước khi archive.
 
 ---
 
-## Bước 1 — Cài phần mềm trên máy Mac
+## Bước 1 — Phiên bản macOS và Xcode
 
-Mở **Terminal** (`Cmd` + `Space`, gõ "terminal"):
+Đây là chỗ phải làm đúng trước tiên, vì nó quyết định máy có nộp được lên store hay không.
+
+Từ **28/04/2026**, App Store chỉ nhận file build bằng **Xcode 26 trở lên với SDK iOS 26
+trở lên**. Apple chặn ngay ở khâu upload, không phải khâu duyệt — nên build sai phiên bản là
+mất trắng công archive.
+
+Cặp phiên bản dùng cho dự án này:
+
+| | |
+|---|---|
+| macOS | **Sequoia 15.6** trở lên |
+| Xcode | **26.3** |
+
+Xcode 26.3 là bản Xcode cuối cùng còn chạy trên Sequoia; từ 26.4 trở đi bắt buộc macOS Tahoe
+26.2. Sequoia hỗ trợ nhiều máy Mac hơn Tahoe đáng kể, nên đây là mức thấp nhất mà vẫn nộp
+được. Xcode 26.3 mang SDK iOS 26.2, thỏa yêu cầu của Apple.
+
+Kiểm tra máy:  → **About This Mac**. Sequoia cần MacBook Air 2020+, MacBook Pro 2018+,
+iMac 2019+, Mac mini 2018+, Mac Studio, hoặc Mac Pro 2019+. Máy cũ hơn thì không build
+App Store được nữa và phải dùng dịch vụ build đám mây như Codemagic.
+
+> **Đừng cài Xcode từ App Store.** App Store luôn đưa bản mới nhất, và bản mới nhất đòi
+> macOS mới hơn Sequoia — cài xong mới phát hiện máy không chạy được. Tải đúng phiên bản tại
+> https://developer.apple.com/download/all/ → tìm "Xcode 26.3" → tải file `.xip` (~10–15 GB)
+> → giải nén → kéo vào thư mục Applications.
+
+Lưu ý về **deployment target**: yêu cầu của Apple là *build bằng* SDK iOS 26, không phải
+*chỉ chạy trên* iOS 26. `IPHONEOS_DEPLOYMENT_TARGET = 16.0` giữ nguyên, iPhone chạy iOS 16
+vẫn cài được app.
+
+Nâng cấp macOS: **System Settings** → **General** → **Software Update**. Miễn phí.
+
+Cài nốt phần còn lại, mở **Terminal** (`Cmd` + `Space`, gõ "terminal"):
 
 ```bash
 xcode-select --install
@@ -34,8 +68,7 @@ brew install --cask flutter
 flutter doctor
 ```
 
-Cài **Xcode** từ App Store (khoảng 10 GB). Cài xong phải mở Xcode lên một lần để nó tải nốt
-các component đi kèm.
+Mở Xcode lên một lần sau khi cài để nó tải nốt các component đi kèm.
 
 `flutter doctor` phải báo ✓ ở dòng Xcode. Nếu vướng license thì chạy
 `sudo xcodebuild -license accept`.
