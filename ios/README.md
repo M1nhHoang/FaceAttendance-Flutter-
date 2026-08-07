@@ -58,43 +58,34 @@ token classic, tick quyền `repo`).
 2. Cột trái → **Membership details**
 3. Chép lại **Team ID** (10 ký tự)
 
-## Bước 4 — Tạo khóa APNs
+## Bước 4 — Firebase: đã làm sẵn, không phải làm gì
 
-Bước này chỉ làm một lần cho cả vòng đời app. Nếu Firebase đã có khóa APNs rồi thì bỏ qua.
+`ios/Runner/GoogleService-Info.plist` **đã nằm trong repo**, `git pull` là có. Nó được lấy
+từ project **`faceattendance-9fe8d`** — đúng project mà server gửi push qua, chứ không phải
+`attendance-dee0e` mà console mở ra mặc định. Không tải file khác đè lên.
 
-1. https://developer.apple.com/account/resources/authkeys/list
-2. Bấm **+**
-3. Key Name: `FaceAttendance APNs`
-4. Tick **Apple Push Notifications service (APNs)** → **Continue** → **Register**
-5. Chép lại **Key ID** hiện ra ở trang kế tiếp
-6. **Download** → được file `AuthKey_XXXXXXXXXX.p8`
+Kiểm tra nhanh nếu cần: `BUNDLE_ID` = `ai.azvision.attendance`, `PROJECT_ID` =
+`faceattendance-9fe8d`.
 
-> ⚠️ File `.p8` **chỉ tải được đúng một lần**. Cất ngay vào `AZVision-keys` cùng chỗ với
-> keystore Android. Mất thì phải thu hồi và tạo khóa mới.
+> **Push trên iOS hiện chưa chạy, và đó là chuyện đã biết.** Bật được nó cần nạp khóa APNs
+> `.p8` vào Firebase console, mà không tài khoản nào của công ty có quyền vào console của
+> `faceattendance-9fe8d` — chủ sở hữu duy nhất là Gmail cá nhân của lập trình viên đã nghỉ,
+> và project không thuộc tổ chức nào cũng không gắn tài khoản thanh toán, nên Google không
+> có đường khôi phục.
+>
+> Việc này **không chặn phát hành**. App vẫn build, cài, chấm công, xuất báo cáo bình thường
+> — mọi thứ đó đi thẳng vào VPS của công ty. Push trên Android cũng không ảnh hưởng. Khi nào
+> giải quyết xong phần sở hữu Firebase thì chỉ cần thay file plist rồi phát hành bản mới,
+> không phải sửa dòng code nào: các đường iOS trong `FCMService.initFCM` đã nối sẵn.
 
-## Bước 5 — Đăng ký app iOS trên Firebase
+## Bước 5 — Đưa GoogleService-Info.plist vào target Xcode
 
-1. https://console.firebase.google.com → project **faceattendance-9fe8d**
-2. Biểu tượng **⚙️** cạnh "Project Overview" → **Project settings**
-3. Cuộn xuống **Your apps** → bấm nút **iOS+**
-4. Điền:
-   - Apple bundle ID: `ai.azvision.attendance`
-   - App nickname: `Face Attendance iOS`
-   - App Store ID: `6759900650`
-5. **Register app** → **Download GoogleService-Info.plist**
-6. Các bước hướng dẫn SDK tiếp theo của Firebase: **bỏ qua**, bấm Next cho đến hết. Flutter
-   tự lo phần đó.
+File đã có trong thư mục, nhưng **nằm trong thư mục là chưa đủ** — nó phải là thành viên của
+target Runner, nếu không nó không được đóng gói vào app.
 
-Rồi nạp khóa APNs vào Firebase, vẫn trong **Project settings**:
-
-1. Tab **Cloud Messaging**
-2. Mục **Apple app configuration** → **APNs Authentication Key** → **Upload**
-3. Chọn file `.p8`, điền **Key ID** (bước 4) và **Team ID** (bước 3)
-
-## Bước 6 — Nạp GoogleService-Info.plist vào Xcode
-
-Đây là bước sai nhiều nhất. **Copy file vào thư mục là chưa đủ** — file phải là thành viên
-của target Runner, nếu không nó không nằm trong bundle và app crash ngay khi mở.
+Không có nó thì `Firebase.initializeApp()` thất bại. App vẫn mở được (phần push đã được bọc
+lại từ commit `5df3bb4`), nhưng sẽ không bao giờ nhận được thông báo, kể cả sau khi khóa
+APNs được nạp.
 
 ```bash
 cd ~/FaceAttendance-Flutter
@@ -112,20 +103,23 @@ Trong Xcode:
 
 1. Cột trái, chuột phải vào thư mục **Runner** (thư mục chứa `AppDelegate.swift`,
    `Info.plist`) → **Add Files to "Runner"...**
-2. Chọn file `GoogleService-Info.plist` vừa tải
-3. Ở phần dưới hộp thoại, bắt buộc:
-   - ✅ **Copy items if needed**
+2. Trỏ tới `ios/Runner/GoogleService-Info.plist` **ngay trong thư mục repo** — không phải
+   file nào trong `Downloads`
+3. Ở phần dưới hộp thoại:
+   - ❌ **Bỏ tick** "Copy items if needed" — file đã nằm đúng chỗ rồi, tick vào là Xcode
+     nhân đôi nó ra một bản lạc chỗ
    - Added folders: **Create groups**
-   - Add to targets: ✅ **Runner**
+   - Add to targets: ✅ **Runner** ← đây mới là ô quan trọng
 4. **Add**
 
 **Kiểm tra:** bấm **Runner** (dòng trên cùng, icon xanh) → tab **Build Phases** → mục
 **Copy Bundle Resources** phải có `GoogleService-Info.plist`.
 
-`.gitignore` gốc đã ghi `# KEPT: ios/Runner/GoogleService-Info.plist`, nghĩa là file này
-được commit có chủ ý. Nhớ commit nó.
+Thao tác này sửa `project.pbxproj`, nên nhớ commit lại sau khi làm — không thì lần clone
+sau lại phải làm lại từ đầu. Bản thân file plist thì đã được commit sẵn: `.gitignore` gốc
+ghi `# KEPT: ios/Runner/GoogleService-Info.plist` đúng vì lý do đó.
 
-## Bước 7 — Ký và bật capability
+## Bước 6 — Ký và bật capability
 
 1. Xcode → **Settings** → tab **Accounts** → **+** → **Apple ID** → đăng nhập tài khoản
    developer
@@ -139,7 +133,7 @@ Trong Xcode:
 
 Hai capability này phải để Xcode tự thêm, vì nó sinh file entitlements và sửa project file.
 
-## Bước 8 — Đối chiếu build number
+## Bước 7 — Đối chiếu build number
 
 `pubspec.yaml` dùng chung một build number cho cả hai store, nên phải vượt cả hai.
 
@@ -149,7 +143,7 @@ Hai capability này phải để Xcode tự thêm, vì nó sinh file entitlement
 
 Làm tương tự với versionCode bên Play Console nếu định phát hành cả Android.
 
-## Bước 9 — Build và upload
+## Bước 8 — Build và upload
 
 ```bash
 cd ~/FaceAttendance-Flutter
@@ -171,7 +165,7 @@ Cửa sổ **Organizer** mở ra:
 
 Upload xong Apple còn xử lý thêm 10–30 phút mới thấy build trong App Store Connect.
 
-## Bước 10 — Gửi duyệt
+## Bước 9 — Gửi duyệt
 
 https://appstoreconnect.apple.com → **My Apps** → **Face Attendance**
 
@@ -193,8 +187,8 @@ Thường duyệt trong 24–48 giờ.
 | Triệu chứng | Nguyên nhân | Cách xử lý |
 |---|---|---|
 | `Module 'firebase_core' not found` | Mở `.xcodeproj` thay vì `.xcworkspace` | Đóng, mở lại `Runner.xcworkspace` |
-| App crash ngay khi mở | `GoogleService-Info.plist` không thuộc target Runner | Làm lại bước 6, kiểm tra Copy Bundle Resources |
-| `No profiles for 'ai.azvision.attendance' were found` | Chưa chọn Team | Làm lại bước 7 |
+| App mở được nhưng log báo `Push unavailable` | `GoogleService-Info.plist` không thuộc target Runner | Làm lại bước 5, kiểm tra Copy Bundle Resources |
+| `No profiles for 'ai.azvision.attendance' were found` | Chưa chọn Team | Làm lại bước 6 |
 | `pod install` lỗi CDN | Cache CocoaPods cũ | `pod repo update` rồi chạy lại |
 | `The bundle version must be higher` | Build number không vượt bản đã có | Sửa `pubspec.yaml`, build lại |
 | Không nhận diện được mặt khi test | ML Kit không chạy trên simulator | Cắm iPhone thật vào và chọn máy đó |
@@ -206,6 +200,33 @@ là app không hoạt động. Kiểm tra điều này trước khi submit.
 ---
 
 ## Nợ kỹ thuật cần trả
+
+### Quyền sở hữu Firebase
+
+Project `faceattendance-9fe8d` — nơi server gửi push qua, và nơi cả hai app đăng ký — có
+đúng một chủ sở hữu: `baolan1385@gmail.com`, Gmail cá nhân của lập trình viên đã nghỉ.
+Không tài khoản nào của công ty có quyền gì trên đó.
+
+Công ty giữ khóa `service-account.json` với quyền `roles/firebase.admin`, đủ để đăng ký app
+và gửi push, nhưng **thiếu** `resourcemanager.projects.setIamPolicy` — nên không tự cấp
+quyền console cho mình được, cũng không gỡ chủ cũ ra được. Project không thuộc tổ chức nào
+(`parent = null`) và không gắn tài khoản thanh toán, nên Google cũng không có đường khôi
+phục.
+
+Hệ quả trước mắt: **không nạp được khóa APNs, nên push trên iOS không chạy.**
+
+Hệ quả lâu dài nghiêm trọng hơn: nếu người đó xóa tài khoản Google hoặc thu hồi khóa, push
+của **cả Android lẫn iOS** chết cùng lúc, kèm theo cả khóa Play Console dùng để upload tự
+động.
+
+Phương án dự phòng là chuyển sang `attendance-dee0e` — project công ty sở hữu, đã đăng ký
+sẵn cả hai app. Firebase ở đây chỉ làm mỗi việc đưa thông báo (không Firestore, không
+Storage, không Auth — dữ liệu thật nằm trong PostgreSQL trên VPS), nên chuyển không mất dữ
+liệu nào. Cái phải trả: service account mới, sửa `FCM_PROJECT_ID` và
+`GOOGLE_SERVICE_ACCOUNT_PATH` trên server, thay `google-services.json`, phát hành lại
+Android. Rẻ khi chưa nhân viên nào đăng ký khuôn mặt; đắt dần về sau.
+
+### HTTP không mã hóa
 
 `Info.plist` đang mở `NSAllowsArbitraryLoads` vì server production trả lời trên IP trần
 `171.244.41.218` không có chứng chỉ. Ngoại lệ phải mở toàn cục, do `NSExceptionDomains`
