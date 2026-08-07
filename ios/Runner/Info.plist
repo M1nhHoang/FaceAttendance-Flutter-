@@ -67,13 +67,21 @@
 	</dict>
 
 	<!--
-	  FCM wakes the app for a data message; without this the background handler
-	  registered in main.dart never runs on iOS.
+	  No UIBackgroundModes / remote-notification, and no Push Notifications
+	  entitlement, in this release.
+
+	  Not an oversight. iOS push cannot work at all until an APNs key is uploaded
+	  to Firebase, and nobody at the company can reach that project's console --
+	  see the ownership note in ios/README.md. Declaring a background mode the app
+	  is incapable of using invites a review question with no good answer, and
+	  guideline 2.5.4 is explicit that a declared mode has to be used.
+
+	  Restoring it is a three-line change plus the Push Notifications capability
+	  on the App ID, and it has to be a new build in any case: the entitlement is
+	  baked in at signing time, so no amount of fixing the Firebase side reaches
+	  an app already shipped without it. The Dart side is already wired for that
+	  day -- see FCMService.initFCM.
 	-->
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>remote-notification</string>
-	</array>
 
 	<!--
 	  Answers the export-compliance question at upload time instead of raising it

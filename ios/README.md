@@ -2,6 +2,21 @@
 
 Quy trình đầy đủ để build và đẩy một bản cập nhật của **Face Attendance** lên App Store.
 
+> **⚠️ Đọc trước: hiện công ty không có máy Mac build được**
+>
+> Máy Mac duy nhất là **MacBook Pro 15" 2017**, dừng ở macOS Ventura nên cao nhất chỉ cài
+> được Xcode 15.2. App Store đòi Xcode 26 từ 28/04/2026, và đã đòi Xcode 16 từ 24/04/2025 —
+> tức là máy đó **chưa bao giờ** build được app này. Bản 1.0.2 do lập trình viên cũ build
+> trên máy riêng của họ, máy đó đã đi cùng người.
+>
+> **Đường phát hành hiện tại là [`codemagic.yaml`](../codemagic.yaml) ở thư mục gốc** — build
+> trên máy Mac đám mây, không cần máy Mac nào của công ty. Xem hướng dẫn thiết lập ở cuối
+> file đó và trong lịch sử commit của nhánh `ci/FAA-codemagic-ios-build`.
+>
+> Các bước dưới đây vẫn đúng và vẫn giữ lại, dành cho ngày công ty có một máy Mac đủ điều
+> kiện (Sequoia 15.6 trở lên). Chúng cũng là tài liệu cho những gì `codemagic.yaml` đang tự
+> động hoá.
+
 ## Thông số cố định
 
 | Mục | Giá trị |
