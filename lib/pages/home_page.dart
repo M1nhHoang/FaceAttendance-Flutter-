@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:camera/camera.dart';
@@ -15,15 +14,16 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../api/api.dart';
 import '../utils/camera_frame.dart';
+import '../utils/camera_input.dart';
+import '../utils/camera_lifecycle.dart';
 import '../widgets/az/az_live_clock.dart';
+import '../utils/route_observer.dart';
 import '../widgets/widgets.dart';
 import 'station_setup_page.dart';
 
 final FlutterTts flutterTts = FlutterTts();
 
 List<CameraDescription>? cameras;
-
-final RouteObserver<ModalRoute> routeObserver = RouteObserver<ModalRoute>();
 
 /// The colours this screen is allowed to invent.
 ///
@@ -39,49 +39,9 @@ final RouteObserver<ModalRoute> routeObserver = RouteObserver<ModalRoute>();
 /// They are heavier than the handheld camera screen's. This one is read from
 /// the doorway, two metres back, where a panel that merely tints the video is
 /// not legible at all.
-abstract final class _CameraInk {
-  static const Color on = Colors.white;
-  static final Color onFaint = Colors.white.withValues(alpha: 0.80);
-  static final Color hairline = Colors.white.withValues(alpha: 0.20);
-
-  /// The pill behind the hint line.
-  static final Color chip = Colors.black.withValues(alpha: 0.48);
-
-  /// The confirmation cards. Near-opaque so a name stays readable over whatever
-  /// the sensor happens to be pointed at.
-  static final Color card = Colors.black.withValues(alpha: 0.86);
-
-  /// Darkens the top and bottom bands only, so the middle of the frame — where
-  /// the face has to be — stays as bright as the sensor gave it.
-  static final LinearGradient scrim = LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    colors: [
-      Colors.black.withValues(alpha: 0.55),
-      Colors.transparent,
-      Colors.transparent,
-      Colors.black.withValues(alpha: 0.65),
-    ],
-    stops: const [0.0, 0.18, 0.55, 1.0],
-  );
-}
-
-/// What the hint strip is saying, in escalation order.
-///
-/// The wording is the whole point of this type: each stage has to be readable
-/// at two metres by somebody who has been standing still for a few seconds and
-/// is starting to wonder whether the machine is broken.
 enum _HintStage {
-  idle(
-    'Nhìn vào camera để chấm công',
-    null,
-    Icons.center_focus_weak,
-  ),
-  searching(
-    'Đang nhận diện ...',
-    null,
-    Icons.face_retouching_natural,
-  ),
+  idle('Nhìn vào camera để chấm công', null, Icons.center_focus_weak),
+  searching('Đang nhận diện ...', null, Icons.face_retouching_natural),
   reposition(
     'Vui lòng nhìn thẳng vào camera',
     'Đưa khuôn mặt vào giữa khung hình.',
@@ -180,9 +140,11 @@ class _Announcement {
 ///
 /// No app bar, no navigation and no way out — once a unit is provisioned this is
 /// the whole application. [title] is required by both call sites and is
-/// deliberately never drawn: an app bar here would push the preview down and
-/// slide every face bracket off the faces, because `_FacePainter` is calibrated
-/// against a full-bleed preview inside a bare `SafeArea`.
+/// deliberately never drawn, though only for the look of the thing now: the
+/// brackets used to be calibrated by hand against a full-bleed preview in a bare
+/// `SafeArea`, so an app bar slid every one of them off the faces. `CameraScene`
+/// derives the transform from the box it is actually given, so that particular
+/// trap is gone.
 class MyHomePage extends StatefulWidget {
   const MyHomePage({super.key, required this.title});
   final String title;
@@ -192,10 +154,7 @@ class MyHomePage extends StatefulWidget {
 }
 
 class _MyHomePageState extends State<MyHomePage>
-    with WidgetsBindingObserver, RouteAware {
-  CameraController? _cameraController;
-  bool _isCameraDisposed = true;
-
+    with WidgetsBindingObserver, RouteAware, CameraLifecycle {
   final FaceDetector _faceDetector = FaceDetector(
     options: FaceDetectorOptions(
       performanceMode: FaceDetectorMode.accurate,
@@ -208,7 +167,6 @@ class _MyHomePageState extends State<MyHomePage>
   );
 
   bool _isSending = false;
-  bool _isCameraStreamActive = false;
   int _frameSkipCounter = 0;
   bool _hasFaceDetected = false;
   static const int _frameSkipLimit = 2;
@@ -224,13 +182,6 @@ class _MyHomePageState extends State<MyHomePage>
   DateTime _lastDetectionTime = DateTime.now().subtract(
     const Duration(milliseconds: _detectionIntervalMs),
   );
-
-  /// True only once the camera has actually failed. Separating this from "not
-  /// ready yet" is what lets the fallback below be legible: permission denied,
-  /// no hardware, a failed initialize and the normal half-second cold start all
-  /// used to share one near-invisible line of text, and making that line loud
-  /// without this flag would flash a hard error on every launch.
-  bool _cameraFailed = false;
 
   /// Announcements for the people currently at the camera, oldest first: a new
   /// one is appended, so it enters at the bottom of the stack and pushes the
@@ -411,7 +362,7 @@ class _MyHomePageState extends State<MyHomePage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _initLocationOnce();
-    _requestPermissions().then((_) => _initializeCamera());
+    _requestPermissions().then((_) => initializeCamera());
 
     _locationTimer = Timer.periodic(const Duration(minutes: 60), (timer) {
       _initLocationOnce();
@@ -444,10 +395,10 @@ class _MyHomePageState extends State<MyHomePage>
 
     // Stop the stream before disposing the controller: disposing one that is
     // still streaming throws on Android.
-    _stopCameraStream();
-    _cameraController?.dispose();
-    _cameraController = null;
-    _isCameraDisposed = true;
+    stopCameraStream();
+    cameraController?.dispose();
+    cameraController = null;
+    isCameraDisposed = true;
 
     _faceDetector.close();
     _locationTimer?.cancel();
@@ -458,31 +409,12 @@ class _MyHomePageState extends State<MyHomePage>
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_cameraController == null || !_cameraController!.value.isInitialized) {
-      return;
-    }
-    try {
-      if (state == AppLifecycleState.inactive ||
-          state == AppLifecycleState.paused) {
-        _stopCameraStream();
-        try {
-          _cameraController?.pausePreview();
-        } catch (_) {}
-      } else if (state == AppLifecycleState.resumed) {
-        try {
-          _cameraController?.resumePreview();
-        } catch (_) {}
-        if (!_isCameraStreamActive) {
-          _startCameraStream();
-        }
-      }
-    } catch (e) {
-      if (kDebugMode) print("Lifecycle camera error: $e");
-    }
-  }
-
+  /// Re-open the camera when the kiosk comes back to the front.
+  ///
+  /// Subscribed in `didChangeDependencies` but never implemented, and
+  /// `RouteAware`'s defaults are empty, so returning from the station setup or
+  /// the sign-in screen left the camera as whatever the pushed route had done
+  /// to it.
   Future<void> _requestPermissions() async {
     var cameraStatus = await Permission.camera.request();
     var locationStatus = await Permission.locationWhenInUse.request();
@@ -491,68 +423,6 @@ class _MyHomePageState extends State<MyHomePage>
       print("Camera permission: $cameraStatus");
       print("Location permission: $locationStatus");
       print("Storage permission: $storageStatus");
-    }
-  }
-
-  Future<void> _initializeCamera() async {
-    if (await Permission.camera.status.isDenied) {
-      if (!mounted) return;
-      setState(() => _cameraFailed = true);
-      return;
-    }
-
-    try {
-      cameras = await availableCameras();
-
-      if (cameras?.isEmpty ?? true) {
-        if (!mounted) return;
-        setState(() => _cameraFailed = true);
-        return;
-      }
-
-      final camera = cameras!.firstWhere(
-        (c) => c.lensDirection == CameraLensDirection.front,
-        orElse: () => cameras!.first,
-      );
-
-      if (_cameraController != null) {
-        try {
-          await _cameraController!.dispose();
-        } catch (_) {}
-        _cameraController = null;
-      }
-
-      _cameraController = CameraController(
-        camera,
-        ResolutionPreset.medium,
-        enableAudio: false,
-        imageFormatGroup: Platform.isAndroid
-            ? ImageFormatGroup.yuv420
-            : ImageFormatGroup.bgra8888,
-      );
-
-      await _cameraController!.initialize();
-      _isCameraDisposed = false;
-
-      if (!mounted) return;
-      setState(() => _cameraFailed = false);
-
-      await _settleCapture();
-      _startCameraStream();
-    } on CameraException catch (e) {
-      if (!mounted) return;
-      setState(() => _cameraFailed = true);
-      if (kDebugMode) {
-        print("CameraException initializing camera: ${e.description}");
-      }
-      _isCameraDisposed = true;
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _cameraFailed = true);
-      if (kDebugMode) {
-        print("Error initializing camera: $e");
-      }
-      _isCameraDisposed = true;
     }
   }
 
@@ -572,8 +442,9 @@ class _MyHomePageState extends State<MyHomePage>
   /// precapture from firing anything on a unit that has a lamp. Both are
   /// best-effort: a fixed-focus front camera refuses the first, and refusing it
   /// is harmless -- there was no hunt to skip.
-  Future<void> _settleCapture() async {
-    final controller = _cameraController;
+  @override
+  Future<void> afterCameraOpened() async {
+    final controller = cameraController;
     if (controller == null) return;
     try {
       await controller.setFlashMode(FlashMode.off);
@@ -587,54 +458,9 @@ class _MyHomePageState extends State<MyHomePage>
     }
   }
 
-  void _startCameraStream() {
-    if (!mounted) return;
-    if (_cameraController == null) return;
-    if (!_cameraController!.value.isInitialized) {
-      if (kDebugMode) print("Cannot start stream: Camera not initialized");
-      return;
-    }
-    if (_isCameraStreamActive) {
-      if (kDebugMode) print("Cannot start stream: Stream already active");
-      return;
-    }
-
-    try {
-      _cameraController!.startImageStream(_processCameraImage);
-      _isCameraStreamActive = true;
-
-      if (mounted) {
-        setState(() {});
-      }
-
-      if (kDebugMode) print("Camera stream started");
-    } catch (e) {
-      _isCameraStreamActive = false;
-      if (mounted) {
-        setState(() {});
-      }
-      if (kDebugMode) print("Error starting stream: $e");
-    }
-  }
-
-  void _stopCameraStream() {
-    if (_cameraController == null) return;
-
-    try {
-      if (_cameraController!.value.isStreamingImages) {
-        // stopImageStream throws if the controller is already disposed.
-        _cameraController!.stopImageStream();
-      }
-    } catch (e) {
-      if (kDebugMode) print("Error stopping stream: $e");
-    } finally {
-      _isCameraStreamActive = false;
-      if (kDebugMode) print("Camera stream stopped");
-    }
-  }
-
-  Future<void> _processCameraImage(CameraImage image) async {
-    if (!_isCameraStreamActive) return;
+  @override
+  Future<void> onCameraFrame(CameraImage image) async {
+    if (!isCameraStreamActive) return;
     if (_isSending) return;
 
     // Two throttles and a re-entrancy guard, and all three are load-bearing:
@@ -654,40 +480,13 @@ class _MyHomePageState extends State<MyHomePage>
     _lastDetectionTime = now;
 
     try {
-      final WriteBuffer allBytes = WriteBuffer();
-      for (final Plane plane in image.planes) {
-        allBytes.putUint8List(plane.bytes);
-      }
-      final bytes = allBytes.done().buffer.asUint8List();
+      final sensorOrientation =
+          cameraController!.description.sensorOrientation;
+      final inputImage = inputImageFromCamera(image, sensorOrientation);
+      if (inputImage == null) return;
 
-      final Size imageSize = Size(
-        image.width.toDouble(),
-        image.height.toDouble(),
-      );
-
-      final camera = _cameraController!.description;
-      final sensorOrientation = camera.sensorOrientation;
-      final imageRotation =
-          InputImageRotationValue.fromRawValue(sensorOrientation) ??
-          InputImageRotation.rotation0deg;
-
-      final inputImageFormat =
-          InputImageFormatValue.fromRawValue(image.format.raw) ??
-          InputImageFormat.nv21;
-
-      final imageMetadata = InputImageMetadata(
-        size: imageSize,
-        rotation: imageRotation,
-        format: inputImageFormat,
-        bytesPerRow: image.planes.isNotEmpty
-            ? image.planes.first.bytesPerRow
-            : image.width,
-      );
-
-      final inputImage = InputImage.fromBytes(
-        bytes: bytes,
-        metadata: imageMetadata,
-      );
+      final imageSize = inputImage.metadata!.size;
+      final imageRotation = inputImage.metadata!.rotation;
 
       final faces = await _faceDetector.processImage(inputImage);
 
@@ -760,7 +559,7 @@ class _MyHomePageState extends State<MyHomePage>
       await _sendFrame(jpeg);
     } catch (e, st) {
       if (kDebugMode) {
-        print("Error in _processCameraImage: $e\n$st");
+        print("Error in onCameraFrame: $e\n$st");
       }
       if (!mounted) return;
       setState(() {
@@ -899,7 +698,8 @@ class _MyHomePageState extends State<MyHomePage>
   /// the gate sits at stays a subject instead of flickering in and out of
   /// existence several times a second.
   bool _isSubject(Face face, Size imageSize, InputImageRotation rotation) {
-    final sideways = rotation == InputImageRotation.rotation90deg ||
+    final sideways =
+        rotation == InputImageRotation.rotation90deg ||
         rotation == InputImageRotation.rotation270deg;
     final frameWidth = sideways ? imageSize.height : imageSize.width;
     if (frameWidth <= 0) return true;
@@ -1088,8 +888,10 @@ class _MyHomePageState extends State<MyHomePage>
         // Faces were seen but nobody was recognised, or they were too small to
         // count. Not worth an overlay: the next frame is a second away.
         if (kDebugMode) {
-          print("station frame: ${result.faces.length} face(s), "
-              "none recorded, miss $_missesInARow");
+          print(
+            "station frame: ${result.faces.length} face(s), "
+            "none recorded, miss $_missesInARow",
+          );
         }
         return;
       }
@@ -1166,7 +968,8 @@ class _MyHomePageState extends State<MyHomePage>
       // configured on this server. All three are provisioning problems, not
       // something the person at the camera can fix by standing closer, and every
       // frame will fail the same way -- so they are stated at once, in full.
-      final provisioning = error.statusCode == 401 ||
+      final provisioning =
+          error.statusCode == 401 ||
           error.isForbidden ||
           error.isStationDisabled;
 
@@ -1238,7 +1041,9 @@ class _MyHomePageState extends State<MyHomePage>
         box.bottom * scaleY,
       );
       final margin = scaled.shortestSide * 0.22;
-      final padded = scaled.inflate(margin).intersect(
+      final padded = scaled
+          .inflate(margin)
+          .intersect(
             Rect.fromLTWH(
               0,
               0,
@@ -1287,34 +1092,23 @@ class _MyHomePageState extends State<MyHomePage>
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // Do not re-parent, pad or inset anything from here down to
-              // CameraPreview, and do not give this Stack an app bar or a
-              // margin. _FacePainter's scale factors and offsets are calibrated
-              // against exactly this box: a full-bleed preview filling a bare
-              // SafeArea. Everything else on this screen is a Positioned or a
-              // stretched sibling, neither of which moves the preview.
+              // Fills the box by cropping, never by stretching -- see the same
+              // preview in `identification_page.dart` for why the two nested
+              // AspectRatios that used to be here were both inert. `_FacePainter`
+              // derives the identical transform from the canvas it is given, so
+              // the brackets follow the preview wherever this is laid out.
               Builder(
                 key: const ValueKey('preview'),
                 builder: (context) {
                   if (!mounted ||
-                      _isCameraDisposed ||
-                      _cameraController == null ||
-                      !_cameraController!.value.isInitialized) {
-                    return _cameraFailed
+                      isCameraDisposed ||
+                      cameraController == null ||
+                      !cameraController!.value.isInitialized) {
+                    return cameraFailed
                         ? _cameraUnavailable(isTablet)
                         : _cameraStarting();
                   }
-                  final controller = _cameraController!;
-                  final previewSize = controller.value.previewSize;
-                  final aspectRatio =
-                      (previewSize?.height ?? 16) / (previewSize?.width ?? 9);
-                  return Visibility(
-                    visible: _cameraController != null && !_isCameraDisposed,
-                    child: AspectRatio(
-                      aspectRatio: aspectRatio,
-                      child: CameraPreview(controller),
-                    ),
-                  );
+                  return CameraPreviewBox(controller: cameraController!);
                 },
               ),
 
@@ -1325,19 +1119,19 @@ class _MyHomePageState extends State<MyHomePage>
               // torn down and restarted several times a second.
               DecoratedBox(
                 key: const ValueKey('scrim'),
-                decoration: BoxDecoration(gradient: _CameraInk.scrim),
+                decoration: BoxDecoration(gradient: CameraInk.scrim),
               ),
 
               if (_hasFaceDetected &&
                   _facesDetected.isNotEmpty &&
-                  _cameraController != null &&
-                  _cameraController!.value.isInitialized)
+                  cameraController != null &&
+                  cameraController!.value.isInitialized)
                 FaceBoundingBox(
                   key: const ValueKey('brackets'),
                   faces: _facesDetected,
-                  cameraController: _cameraController!,
+                  cameraController: cameraController!,
                   isFrontCamera:
-                      _cameraController!.description.lensDirection ==
+                      cameraController!.description.lensDirection ==
                       CameraLensDirection.front,
                 ),
 
@@ -1444,13 +1238,13 @@ class _MyHomePageState extends State<MyHomePage>
   }
 
   /// The half-second before `initialize()` returns. Deliberately not the failure
-  /// state: see [_cameraFailed].
+  /// state: see [cameraFailed].
   Widget _cameraStarting() {
     return const Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          CircularProgressIndicator(strokeWidth: 2.5, color: _CameraInk.on),
+          CircularProgressIndicator(strokeWidth: 2.5, color: CameraInk.on),
           SizedBox(height: AppSpace.lg),
           Text('Đang khởi động camera ...', style: AppText.prose),
         ],
@@ -1472,7 +1266,7 @@ class _MyHomePageState extends State<MyHomePage>
             Icon(
               Icons.no_photography_outlined,
               size: 44,
-              color: _CameraInk.onFaint,
+              color: CameraInk.onFaint,
             ),
             const SizedBox(height: AppSpace.lg),
             Text(
@@ -1481,13 +1275,13 @@ class _MyHomePageState extends State<MyHomePage>
               style: AppText.scaled(
                 AppText.headingLg,
                 isTablet,
-              ).copyWith(color: _CameraInk.on),
+              ).copyWith(color: CameraInk.on),
             ),
             const SizedBox(height: AppSpace.sm),
             Text(
               'Không truy cập được camera. Kiểm tra quyền camera trong cài đặt thiết bị.',
               textAlign: TextAlign.center,
-              style: AppText.body.copyWith(color: _CameraInk.onFaint),
+              style: AppText.body.copyWith(color: CameraInk.onFaint),
             ),
           ],
         ),
@@ -1509,7 +1303,7 @@ class _MyHomePageState extends State<MyHomePage>
           style: AppText.scaled(
             AppText.clock,
             isTablet,
-          ).copyWith(color: _CameraInk.on),
+          ).copyWith(color: CameraInk.on),
         ),
       ),
     );
@@ -1567,21 +1361,19 @@ class _MyHomePageState extends State<MyHomePage>
     // walks into shot is read, from two metres, as the terminal rejecting
     // somebody. Nothing on this screen carries an alarm colour now except a
     // device that genuinely cannot record attendance.
-    final accent = loud ? AppColors.info : _CameraInk.on;
+    final accent = loud ? AppColors.info : CameraInk.on;
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 200),
-      constraints: BoxConstraints(
-        maxWidth: loud ? 520 : double.infinity,
-      ),
+      constraints: BoxConstraints(maxWidth: loud ? 520 : double.infinity),
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpace.lg,
         vertical: AppSpace.md,
       ),
       decoration: BoxDecoration(
-        color: _CameraInk.chip,
+        color: CameraInk.chip,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: _CameraInk.hairline),
+        border: Border.all(color: CameraInk.hairline),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1606,7 +1398,7 @@ class _MyHomePageState extends State<MyHomePage>
                     style: AppText.scaled(
                       AppText.meta,
                       isTablet,
-                    ).copyWith(color: _CameraInk.onFaint),
+                    ).copyWith(color: CameraInk.onFaint),
                   ),
               ],
             ),
@@ -1634,7 +1426,7 @@ class _MyHomePageState extends State<MyHomePage>
     final style = AppText.scaled(
       AppText.meta,
       isTablet,
-    ).copyWith(color: _CameraInk.onFaint);
+    ).copyWith(color: CameraInk.onFaint);
     // A Material glyph drawn at the text's own size fills about the em box a
     // character would, so the marks keep their weight against the line.
     final markerSize = style.fontSize ?? AppText.meta.fontSize!;
@@ -1647,7 +1439,7 @@ class _MyHomePageState extends State<MyHomePage>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.place, size: markerSize, color: _CameraInk.onFaint),
+                Icon(Icons.place, size: markerSize, color: CameraInk.onFaint),
                 const SizedBox(width: AppSpace.xs),
                 Flexible(
                   child: Text(
@@ -1669,7 +1461,7 @@ class _MyHomePageState extends State<MyHomePage>
               Icon(
                 Icons.desktop_windows,
                 size: markerSize,
-                color: _CameraInk.onFaint,
+                color: CameraInk.onFaint,
               ),
               const SizedBox(width: AppSpace.xs),
               Text(device, style: style),
@@ -1738,16 +1530,23 @@ class _MyHomePageState extends State<MyHomePage>
       builder: (context, t, child) => Opacity(
         opacity: t,
         // Rises into place, which is the direction the stack grows.
-        child: Transform.translate(offset: Offset(0, (1 - t) * 16), child: child),
+        child: Transform.translate(
+          offset: Offset(0, (1 - t) * 16),
+          child: child,
+        ),
       ),
       child: Container(
         width: double.infinity,
         padding: EdgeInsets.all(isTablet ? AppSpace.xl : AppSpace.lg),
+        // The same dark glass the personal check-in screen uses, and for the
+        // same reason: this sits on live video, where a light panel is a slab of
+        // brightness over whatever the sensor is showing. The accent on the
+        // border is what separates a recorded check from a repeat, so the card
+        // no longer has to change its whole colour to say which it was.
         decoration: BoxDecoration(
-          color: AppColors.subtle,
+          color: CameraInk.card,
           borderRadius: BorderRadius.circular(AppRadius.xxl),
-          border: Border.all(color: AppColors.border),
-          boxShadow: AppShadow.sm,
+          border: Border.all(color: accent),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1766,34 +1565,40 @@ class _MyHomePageState extends State<MyHomePage>
                         a.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppText.scaled(AppText.headingLg, isTablet)
-                            .copyWith(fontWeight: FontWeight.w600),
+                        style: AppText.scaled(
+                          AppText.headingLg,
+                          isTablet,
+                        ).copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: CameraInk.on,
+                        ),
                       ),
                       if (a.subtitle.isNotEmpty)
                         Text(
                           a.subtitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppText.scaled(AppText.body, isTablet)
-                              .copyWith(color: AppColors.inkMuted),
+                          style: AppText.scaled(
+                            AppText.body,
+                            isTablet,
+                          ).copyWith(color: CameraInk.onFaint),
                         ),
                       if (a.code != null)
                         Text(
                           'ID: ${a.code}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppText.scaled(AppText.body, isTablet)
-                              .copyWith(color: AppColors.inkFaint),
+                          style: AppText.scaled(
+                            AppText.body,
+                            isTablet,
+                          ).copyWith(color: CameraInk.onFaint),
                         ),
                     ],
                   ),
                 ),
               ],
             ),
-            const Divider(
-              color: AppColors.border,
-              height: AppSpace.section,
-            ),
+            Divider(color: CameraInk.hairline, height: AppSpace.section),
             // No direction, deliberately. Which check turns out to be the
             // arrival is decided when the day closes, so the terminal states
             // that a check happened and at what time, and never calls it an
@@ -1831,11 +1636,13 @@ class _MyHomePageState extends State<MyHomePage>
     final initial = Container(
       width: size,
       height: size,
-      color: AppColors.border,
+      // On glass now: a light-surface fill and a charcoal glyph would be a pale
+      // square holding an invisible letter.
+      color: CameraInk.hairline,
       alignment: Alignment.center,
       child: Text(
         a.name.characters.firstOrNull?.toUpperCase() ?? '?',
-        style: AppText.headingLg.copyWith(color: AppColors.inkMuted),
+        style: AppText.headingLg.copyWith(color: CameraInk.on),
       ),
     );
 
@@ -1844,7 +1651,10 @@ class _MyHomePageState extends State<MyHomePage>
       size: size,
       fallback: shot == null
           ? initial
-          : CustomPaint(size: Size.square(size), painter: _FaceCropPainter(shot)),
+          : CustomPaint(
+              size: Size.square(size),
+              painter: _FaceCropPainter(shot),
+            ),
     );
   }
 
@@ -1858,10 +1668,16 @@ class _MyHomePageState extends State<MyHomePage>
     required bool isTablet,
     Color? valueColor,
   }) {
-    final labelStyle = AppText.scaled(AppText.body, isTablet)
-        .copyWith(color: AppColors.inkMuted);
-    final valueStyle = AppText.scaled(AppText.bodyStrong, isTablet)
-        .copyWith(color: valueColor);
+    // The dark palette's inks, not the light surface's. This row moved onto
+    // glass over live video, where `AppColors.inkMuted` is charcoal on black.
+    final labelStyle = AppText.scaled(
+      AppText.body,
+      isTablet,
+    ).copyWith(color: CameraInk.onFaint);
+    final valueStyle = AppText.scaled(
+      AppText.bodyStrong,
+      isTablet,
+    ).copyWith(color: valueColor ?? CameraInk.on);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpace.sm),
@@ -1876,7 +1692,7 @@ class _MyHomePageState extends State<MyHomePage>
             child: Icon(
               icon,
               size: valueStyle.fontSize,
-              color: valueColor ?? AppColors.inkFaint,
+              color: valueColor ?? CameraInk.onFaint,
             ),
           ),
           const SizedBox(width: AppSpace.md),
@@ -1906,14 +1722,16 @@ class _MyHomePageState extends State<MyHomePage>
         vertical: AppSpace.md,
       ),
       decoration: BoxDecoration(
-        color: _CameraInk.card,
+        color: CameraInk.card,
         borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(color: tone, width: 2),
       ),
       child: Row(
         children: [
           Icon(
-            _deviceErrorIsFault ? Icons.error_outline : Icons.cloud_off_outlined,
+            _deviceErrorIsFault
+                ? Icons.error_outline
+                : Icons.cloud_off_outlined,
             size: 22,
             color: tone,
           ),
@@ -1924,7 +1742,7 @@ class _MyHomePageState extends State<MyHomePage>
               style: AppText.scaled(
                 AppText.prose,
                 isTablet,
-              ).copyWith(color: _CameraInk.on),
+              ).copyWith(color: CameraInk.on),
             ),
           ),
         ],
@@ -1958,233 +1776,3 @@ class _FaceCropPainter extends CustomPainter {
       oldDelegate.shot != shot;
 }
 
-class FaceBoundingBox extends StatefulWidget {
-  final List<Face> faces;
-  final CameraController cameraController;
-  final bool isFrontCamera;
-
-  const FaceBoundingBox({
-    super.key,
-    required this.faces,
-    required this.cameraController,
-    this.isFrontCamera = true,
-  });
-
-  @override
-  State<FaceBoundingBox> createState() => _FaceBoundingBoxState();
-}
-
-class _FaceBoundingBoxState extends State<FaceBoundingBox>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _glowAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 1),
-    )..repeat(reverse: true);
-
-    _glowAnimation = Tween<double>(
-      begin: 0.2,
-      end: 0.6,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.cameraController.value.isInitialized) {
-      return const SizedBox.shrink();
-    }
-
-    // The full screen, status bar included -- not the SafeArea box this paints
-    // into. The offsets in _FacePainter.paint exist to reconcile the two.
-    final screenSize = MediaQuery.of(context).size;
-    final previewSize = widget.cameraController.value.previewSize;
-    if (previewSize == null) return const SizedBox.shrink();
-
-    // Independent axes on purpose: the sensor is rotated, so the preview's width
-    // scales against its height and one uniform factor would track neither.
-    double scaleX = screenSize.width / previewSize.height;
-    double scaleY = screenSize.height / previewSize.width;
-
-    // The brackets repaint every vsync while a face is in frame. The boundary
-    // keeps that off the layer the confirmation panel is drawn into.
-    return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: _glowAnimation,
-        builder: (context, child) {
-          return CustomPaint(
-            painter: _FacePainter(
-              faces: widget.faces,
-              scaleX: scaleX,
-              scaleY: scaleY,
-              isFrontCamera: widget.isFrontCamera,
-              screenWidth: screenSize.width,
-              screenHeight: screenSize.height,
-              previewWidth: previewSize.width,
-              previewHeight: previewSize.height,
-              glowOpacity: _glowAnimation.value,
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _FacePainter extends CustomPainter {
-  final List<Face> faces;
-  final double scaleX;
-  final double scaleY;
-  final bool isFrontCamera;
-  final double screenWidth;
-  final double screenHeight;
-  final double previewWidth;
-  final double previewHeight;
-  final double glowOpacity;
-
-  _FacePainter({
-    required this.faces,
-    required this.scaleX,
-    required this.scaleY,
-    this.isFrontCamera = true,
-    required this.screenWidth,
-    required this.screenHeight,
-    required this.previewWidth,
-    required this.previewHeight,
-    this.glowOpacity = 0.3,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final basePaint = Paint()
-      // Pure white: the bracket has to read against whatever the sensor sees,
-      // and no palette colour survives both a night shot and a bright window.
-      ..color = _CameraInk.on
-      ..strokeWidth = 3
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    // One hue, and a cool one. This pulses at 1Hz for as long as a face is in
-    // frame, and the brand magenta it used to fade through reads as a red
-    // flash over skin tones -- on a door terminal a blinking red anything says
-    // "rejected", which is the opposite of what a detected face means.
-    final glowPaint = Paint()
-      ..shader = LinearGradient(
-        colors: [
-          AppColors.accent.withValues(alpha: glowOpacity * 0.7),
-          AppColors.accent.withValues(alpha: glowOpacity),
-        ],
-      ).createShader(Rect.fromLTWH(0, 0, screenWidth, screenHeight))
-      ..strokeWidth = 6
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    const cornerLength = 20.0;
-    const cornerCurve = 6.0;
-
-    final previewRatio = previewWidth / previewHeight;
-    final screenRatio = screenWidth / screenHeight;
-    double yOffset = 0;
-    if (screenRatio > previewRatio) {
-      final fittedHeight = screenWidth / previewRatio;
-      yOffset = (screenHeight - fittedHeight) / 2;
-    }
-
-    // Measured, not derived: the scale factors above are computed from the full
-    // screen height while this canvas is laid out inside SafeArea, and these two
-    // constants are what close the gap on the devices this shipped on. They are
-    // only correct for the current layout box -- an app bar, a padded Stack or a
-    // preview that is inset or given rounded corners slides every bracket off
-    // the faces, and nothing but looking at a device will catch it.
-    const double fixedYOffset = -52;
-    const double fixedXOffset = 10;
-
-    for (var face in faces) {
-      double left = face.boundingBox.left * scaleX + fixedXOffset;
-      double top = face.boundingBox.top * scaleY + yOffset + fixedYOffset;
-      double right = face.boundingBox.right * scaleX + fixedXOffset;
-      double bottom = face.boundingBox.bottom * scaleY + yOffset + fixedYOffset;
-
-      if (isFrontCamera) {
-        double tmpLeft = left;
-        left = screenWidth - right;
-        right = screenWidth - tmpLeft;
-      }
-
-      void drawCorner(Offset start, Offset mid, Offset end) {
-        final path = Path();
-        path.moveTo(start.dx, start.dy);
-        path.quadraticBezierTo(mid.dx, mid.dy, end.dx, end.dy);
-        canvas.drawPath(path, basePaint);
-        canvas.drawPath(path, glowPaint);
-      }
-
-      // Top-left
-      drawCorner(
-        Offset(left, top + cornerCurve),
-        Offset(left, top),
-        Offset(left + cornerCurve, top),
-      );
-      drawCorner(
-        Offset(left + cornerCurve, top),
-        Offset(left + cornerLength, top),
-        Offset(left + cornerLength, top),
-      );
-
-      drawCorner(
-        Offset(left, top + cornerCurve),
-        Offset(left, top + cornerLength),
-        Offset(left, top + cornerLength),
-      );
-
-      // Top-right
-      drawCorner(
-        Offset(right - cornerCurve, top),
-        Offset(right, top),
-        Offset(right, top + cornerCurve),
-      );
-      drawCorner(
-        Offset(right - cornerLength, top),
-        Offset(right - cornerLength, top),
-        Offset(right - cornerCurve, top),
-      );
-
-      // Bottom-left
-      drawCorner(
-        Offset(left, bottom - cornerCurve),
-        Offset(left, bottom),
-        Offset(left + cornerCurve, bottom),
-      );
-      drawCorner(
-        Offset(left + cornerCurve, bottom),
-        Offset(left + cornerLength, bottom),
-        Offset(left + cornerLength, bottom),
-      );
-
-      // Bottom-right
-      drawCorner(
-        Offset(right - cornerCurve, bottom),
-        Offset(right, bottom),
-        Offset(right, bottom - cornerCurve),
-      );
-      drawCorner(
-        Offset(right - cornerLength, bottom),
-        Offset(right - cornerLength, bottom),
-        Offset(right - cornerCurve, bottom),
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
-}

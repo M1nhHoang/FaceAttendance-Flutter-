@@ -36,11 +36,7 @@ class AzAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     if (employeeId == null || !hasPhoto) return _initials();
 
-    return AuthImage.face(
-      employeeId!,
-      size: size,
-      fallback: _initials(),
-    );
+    return AuthImage.face(employeeId!, size: size, fallback: _initials());
   }
 
   Widget _initials() {

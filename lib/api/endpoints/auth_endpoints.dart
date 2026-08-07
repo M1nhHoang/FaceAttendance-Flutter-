@@ -1,3 +1,4 @@
+import '../../config/remembered_login.dart';
 import '../api_client.dart';
 import '../models/employee.dart';
 import '../session.dart';
@@ -72,11 +73,14 @@ class AuthEndpoints {
     String? email,
     String? phone,
   }) async {
-    final envelope = await _client.patch('/me', body: {
-      if (fullName != null) 'full_name': fullName.trim(),
-      if (email != null) 'email': email.trim(),
-      if (phone != null) 'phone': phone.trim(),
-    });
+    final envelope = await _client.patch(
+      '/me',
+      body: {
+        if (fullName != null) 'full_name': fullName.trim(),
+        if (email != null) 'email': email.trim(),
+        if (phone != null) 'phone': phone.trim(),
+      },
+    );
     final employee = Employee.fromJson(envelope.object);
     // The session caches the employee for the header and the settings screen, so
     // without this the app keeps showing the old name until the next sign-in.
@@ -101,15 +105,26 @@ class AuthEndpoints {
   Future<void> changeMyPassword({
     required String currentPassword,
     required String newPassword,
-  }) =>
-      _client.post('/me/password', body: {
-        'current_password': currentPassword,
-        'new_password': newPassword,
-      });
+  }) => _client.post(
+    '/me/password',
+    body: {'current_password': currentPassword, 'new_password': newPassword},
+  );
 
   /// Forget the session on this device.
   ///
   /// Local only -- there is no server-side revocation endpoint, and the token
   /// stays valid until it expires. Nothing is gained by pretending otherwise.
-  Future<void> logout() => Session.instance.clear();
+  ///
+  /// It also withdraws "Ghi nhớ đăng nhập": the saved password is deleted and the
+  /// app goes back to opening on the sign-in screen. Deliberately not done when a
+  /// request comes back 401 -- that path clears the session directly, in
+  /// `Api.bootstrap` -- because the two are different events. A 401 is a token
+  /// that aged out under the same person, who ticked the box exactly so they
+  /// would not have to type the password again. Signing out is somebody saying
+  /// they are done with the device, and the next person to pick it up must not be
+  /// one tap from their account.
+  Future<void> logout() async {
+    await RememberedLogin.instance.forgetPassword();
+    await Session.instance.clear();
+  }
 }

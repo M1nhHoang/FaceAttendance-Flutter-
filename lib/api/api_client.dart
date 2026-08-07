@@ -78,20 +78,36 @@ class ApiClient {
       if (text.isEmpty) return;
       cleaned[key] = text;
     });
-    return Uri.parse('$baseUrl$path')
-        .replace(queryParameters: cleaned.isEmpty ? null : cleaned);
+    return Uri.parse(
+      '$baseUrl$path',
+    ).replace(queryParameters: cleaned.isEmpty ? null : cleaned);
   }
 
   // ---------------------------------------------------------------- requests
+
+  /// A 401 on a station request is never a signed-out user.
+  ///
+  /// `require_station` answers 401 for exactly one thing: the `X-Station-Key`
+  /// header does not match the server's shared secret. That is a fact about how
+  /// the unit was provisioned, not about anybody's session -- and a kiosk has no
+  /// session at all, because station mode is not reached by signing in.
+  ///
+  /// Routing it into `onUnauthorized` threw a wall-mounted terminal out to the
+  /// login screen the instant somebody stood in front of it, which is both
+  /// useless and hides the only message that could have got it fixed. Decided
+  /// here rather than at each call site so no route has to remember.
+  static bool _signalsSignOut({required bool station}) => !station;
 
   Future<ApiEnvelope> get(
     String path, {
     Map<String, dynamic>? query,
     bool station = false,
-  }) =>
-      _send(() => _http
-          .get(uri(path, query), headers: _headers(station: station))
-          .timeout(timeout));
+  }) => _send(
+    () => _http
+        .get(uri(path, query), headers: _headers(station: station))
+        .timeout(timeout),
+    signalUnauthorized: _signalsSignOut(station: station),
+  );
 
   Future<ApiEnvelope> post(
     String path, {
@@ -99,36 +115,34 @@ class ApiClient {
     Map<String, dynamic>? query,
     bool station = false,
     bool signalUnauthorized = true,
-  }) =>
+  }) => _send(
+    () => _http
+        .post(
+          uri(path, query),
+          headers: _headers(station: station, json: true),
+          body: jsonEncode(body ?? const {}),
+        )
+        .timeout(timeout),
+    signalUnauthorized:
+        signalUnauthorized && _signalsSignOut(station: station),
+  );
+
+  Future<ApiEnvelope> patch(String path, {Map<String, dynamic>? body}) => _send(
+    () => _http
+        .patch(
+          uri(path),
+          headers: _headers(json: true),
+          body: jsonEncode(body ?? const {}),
+        )
+        .timeout(timeout),
+  );
+
+  Future<ApiEnvelope> delete(String path, {Map<String, dynamic>? query}) =>
       _send(
         () => _http
-            .post(
-              uri(path, query),
-              headers: _headers(station: station, json: true),
-              body: jsonEncode(body ?? const {}),
-            )
+            .delete(uri(path, query), headers: _headers())
             .timeout(timeout),
-        signalUnauthorized: signalUnauthorized,
       );
-
-  Future<ApiEnvelope> patch(
-    String path, {
-    Map<String, dynamic>? body,
-  }) =>
-      _send(() => _http
-          .patch(
-            uri(path),
-            headers: _headers(json: true),
-            body: jsonEncode(body ?? const {}),
-          )
-          .timeout(timeout));
-
-  Future<ApiEnvelope> delete(
-    String path, {
-    Map<String, dynamic>? query,
-  }) =>
-      _send(() =>
-          _http.delete(uri(path, query), headers: _headers()).timeout(timeout));
 
   /// Upload one image as `multipart/form-data`.
   ///
@@ -153,15 +167,21 @@ class ApiClient {
 
     request.files.add(
       filePath != null
-          ? await http.MultipartFile.fromPath('image', filePath,
-              filename: filename)
+          ? await http.MultipartFile.fromPath(
+              'image',
+              filePath,
+              filename: filename,
+            )
           : http.MultipartFile.fromBytes('image', bytes!, filename: filename),
     );
 
-    return _send(() async {
-      final streamed = await request.send().timeout(uploadTimeout);
-      return http.Response.fromStream(streamed);
-    });
+    return _send(
+      () async {
+        final streamed = await request.send().timeout(uploadTimeout);
+        return http.Response.fromStream(streamed);
+      },
+      signalUnauthorized: _signalsSignOut(station: station),
+    );
   }
 
   /// Fetch an image endpoint's bytes.
@@ -169,14 +189,27 @@ class ApiClient {
   /// `GET /checks/<id>/photo` and `GET /employees/<id>/face` answer with
   /// `image/jpeg`, so there is no envelope to decode -- but they are authenticated
   /// like everything else, and a 404 there is a normal "no photo was captured".
-  Future<Uint8List> getImage(String path, {Map<String, dynamic>? query}) async {
+  ///
+  /// [station] carries the same meaning as everywhere else, and is honoured here
+  /// for the same reason: every other verb routes its 401 through
+  /// [_signalsSignOut], and this one hand-rolls its response handling rather
+  /// than going through `_decode`. Today no station route is fetched this way --
+  /// the kiosk's portraits go through [imageUrl] plus [imageHeaders] -- so this
+  /// is closing the gap before somebody falls into it, not fixing a live fault.
+  Future<Uint8List> getImage(
+    String path, {
+    Map<String, dynamic>? query,
+    bool station = false,
+  }) async {
     try {
       final response = await _http
-          .get(uri(path, query), headers: _headers())
+          .get(uri(path, query), headers: _headers(station: station))
           .timeout(timeout);
 
       if (response.statusCode == 200) return response.bodyBytes;
-      if (response.statusCode == 401) onUnauthorized?.call();
+      if (response.statusCode == 401 && _signalsSignOut(station: station)) {
+        onUnauthorized?.call();
+      }
       throw ApiException(
         _errorFromBody(response) ?? 'could not load image',
         statusCode: response.statusCode,
@@ -196,9 +229,9 @@ class ApiClient {
   /// image widget on that screen would otherwise send nothing and be refused;
   /// the station headers are ignored by every route that does not ask for them.
   Map<String, String> get imageHeaders => {
-        ...Session.instance.authHeaders,
-        ...StationConfig.instance.headers,
-      };
+    ...Session.instance.authHeaders,
+    ...StationConfig.instance.headers,
+  };
 
   Uri imageUrl(String path, [Map<String, dynamic>? query]) => uri(path, query);
 
@@ -218,11 +251,11 @@ class ApiClient {
   // ----------------------------------------------------------------- plumbing
 
   Map<String, String> _headers({bool station = false, bool json = false}) => {
-        'Accept': 'application/json',
-        if (json) 'Content-Type': 'application/json',
-        ...Session.instance.authHeaders,
-        if (station) ...StationConfig.instance.headers,
-      };
+    'Accept': 'application/json',
+    if (json) 'Content-Type': 'application/json',
+    ...Session.instance.authHeaders,
+    if (station) ...StationConfig.instance.headers,
+  };
 
   Future<ApiEnvelope> _send(
     Future<http.Response> Function() request, {
@@ -282,7 +315,9 @@ class ApiClient {
     // treating it as one would reset the login screen the user is typing into.
     // Sign-in opts out; everything else opts in, because for an authenticated
     // route a 401 means exactly one thing.
-    if (response.statusCode == 401 && signalUnauthorized) onUnauthorized?.call();
+    if (response.statusCode == 401 && signalUnauthorized) {
+      onUnauthorized?.call();
+    }
     throw ApiException(
       asStringOrNull(payload['error']) ?? 'request failed',
       statusCode: response.statusCode,

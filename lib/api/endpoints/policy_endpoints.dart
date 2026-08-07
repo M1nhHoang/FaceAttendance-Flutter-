@@ -20,11 +20,14 @@ class PolicyEndpoints {
     required String name,
     String? description,
   }) async {
-    final envelope = await _client.post('/groups', body: {
-      'name': name.trim(),
-      if (description != null && description.isNotEmpty)
-        'description': description,
-    });
+    final envelope = await _client.post(
+      '/groups',
+      body: {
+        'name': name.trim(),
+        if (description != null && description.isNotEmpty)
+          'description': description,
+      },
+    );
     return WorkGroup.fromJson(envelope.object);
   }
 
@@ -33,9 +36,10 @@ class PolicyEndpoints {
   /// Superseded rows are included -- that is the point of keeping them. Each
   /// closed day names the policy that judged it, so the history stays readable.
   Future<List<WorkPolicy>> policies({int? groupId}) async {
-    final envelope = await _client.get('/policies', query: {
-      if (groupId != null) 'group_id': groupId,
-    });
+    final envelope = await _client.get(
+      '/policies',
+      query: {if (groupId != null) 'group_id': groupId},
+    );
     return envelope.list.map(WorkPolicy.fromJson).toList();
   }
 
@@ -45,14 +49,14 @@ class PolicyEndpoints {
   /// appeal actually asks; a single is_active flag could only ever answer "what
   /// are the rules now". Omit [on] for today. 404 means no policy covers that
   /// person on that date.
-  Future<WorkPolicy> policyFor({
-    required int employeeId,
-    DateTime? on,
-  }) async {
-    final envelope = await _client.get('/policies', query: {
-      'employee_id': employeeId,
-      if (on != null) 'on': LocalTime.formatDate(on),
-    });
+  Future<WorkPolicy> policyFor({required int employeeId, DateTime? on}) async {
+    final envelope = await _client.get(
+      '/policies',
+      query: {
+        'employee_id': employeeId,
+        if (on != null) 'on': LocalTime.formatDate(on),
+      },
+    );
     return WorkPolicy.fromJson(envelope.object);
   }
 
@@ -84,22 +88,25 @@ class PolicyEndpoints {
     int minWorkedMinutes = 480,
     int dayBoundaryHour = 4,
   }) async {
-    final envelope = await _client.post('/policies', body: {
-      // 'default' resolves to the group everyone ungrouped belongs to, so a
-      // single-policy deployment never has to look its id up first.
-      'group_id': groupId ?? 'default',
-      if (effectiveFrom != null)
-        'effective_from': LocalTime.formatDate(effectiveFrom),
-      'start_time': startTime.format(),
-      'end_time': endTime.format(),
-      'working_days': workingDays,
-      'late_grace_minutes': lateGraceMinutes,
-      'early_grace_minutes': earlyGraceMinutes,
-      'late_quota_per_month': lateQuotaPerMonth,
-      'early_quota_per_month': earlyQuotaPerMonth,
-      'min_worked_minutes': minWorkedMinutes,
-      'day_boundary_hour': dayBoundaryHour,
-    });
+    final envelope = await _client.post(
+      '/policies',
+      body: {
+        // 'default' resolves to the group everyone ungrouped belongs to, so a
+        // single-policy deployment never has to look its id up first.
+        'group_id': groupId ?? 'default',
+        if (effectiveFrom != null)
+          'effective_from': LocalTime.formatDate(effectiveFrom),
+        'start_time': startTime.format(),
+        'end_time': endTime.format(),
+        'working_days': workingDays,
+        'late_grace_minutes': lateGraceMinutes,
+        'early_grace_minutes': earlyGraceMinutes,
+        'late_quota_per_month': lateQuotaPerMonth,
+        'early_quota_per_month': earlyQuotaPerMonth,
+        'min_worked_minutes': minWorkedMinutes,
+        'day_boundary_hour': dayBoundaryHour,
+      },
+    );
     return WorkPolicy.fromJson(envelope.object);
   }
 
@@ -112,11 +119,10 @@ class PolicyEndpoints {
     required DateTime effectiveFrom,
     int? groupId,
   }) async {
-    final envelope = await _client.post('/policies',
-        body: edited.toCreateBody(
-          effectiveFrom: effectiveFrom,
-          groupId: groupId,
-        ));
+    final envelope = await _client.post(
+      '/policies',
+      body: edited.toCreateBody(effectiveFrom: effectiveFrom, groupId: groupId),
+    );
     return WorkPolicy.fromJson(envelope.object);
   }
 }

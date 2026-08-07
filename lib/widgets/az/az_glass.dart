@@ -28,7 +28,8 @@ class AzGlassCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final r = radius ??
+    final r =
+        radius ??
         (AppBreakpoint.isTablet(context) ? AppRadius.xl : AppRadius.lg);
     return Container(
       padding: padding,

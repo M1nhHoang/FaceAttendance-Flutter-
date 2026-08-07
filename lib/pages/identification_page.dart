@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
@@ -13,56 +12,28 @@ import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../api/api.dart';
+import '../utils/camera_frame.dart';
+import '../utils/camera_input.dart';
+import '../utils/camera_lifecycle.dart';
+import '../utils/route_observer.dart';
 import '../widgets/widgets.dart';
 
 final FlutterTts flutterTts = FlutterTts();
 
 List<CameraDescription>? cameras;
 
-final RouteObserver<ModalRoute> routeObserver = RouteObserver<ModalRoute>();
-
-/// The two colours this screen is allowed to invent.
-///
-/// Everything here is drawn on live video, and a frame can be any colour at
-/// all: `AppColors.ink` on a night shot and `AppColors.surface` on a window are
-/// both invisible. Pure white and pure black are the only values that hold
-/// contrast against an arbitrary sensor frame, which is the camera-overlay
-/// exception the design system documents. Type, radii and every status colour
-/// still come from the tokens — only these alphas are literal, and they are
-/// confined to this one place so nobody has to guess whether the next
-/// `Colors.black38` was deliberate.
-abstract final class _CameraInk {
-  static const Color on = Colors.white;
-  static final Color onFaint = Colors.white.withValues(alpha: 0.78);
-  static final Color hairline = Colors.white.withValues(alpha: 0.20);
-
-  /// The pill behind the hint text and the back button.
-  static final Color chip = Colors.black.withValues(alpha: 0.48);
-
-  /// The result card.
-  static final Color card = Colors.black.withValues(alpha: 0.58);
-
-  /// Darkens the top and bottom bands only, so the middle of the frame — where
-  /// the face has to be — stays as bright as the sensor gave it.
-  static final LinearGradient scrim = LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    colors: [
-      Colors.black.withValues(alpha: 0.55),
-      Colors.transparent,
-      Colors.transparent,
-      Colors.black.withValues(alpha: 0.72),
-    ],
-    stops: const [0.0, 0.18, 0.52, 1.0],
-  );
-}
-
 /// What the screen is waiting on between the auto-capture and the result.
 enum _Capture { locating, sending }
 
-/// Which of the three things the server can say came back. Drives the accent on
+/// Which of the two things the server can say came back. Drives the accent on
 /// the result card; the wording itself is composed from [CheckOutcome].
-enum _ResultKind { recorded, duplicate, failed }
+///
+/// There was a third, `duplicate`, for a check the 60-second debounce absorbed.
+/// This screen no longer distinguishes it: the person tapped Chấm công and their
+/// attendance is on the record, so a separate card saying otherwise was noise.
+/// The kiosk keeps its own equivalent, where a queue makes the distinction worth
+/// drawing.
+enum _ResultKind { recorded, failed }
 
 /// One line of the result card: the wording, and the marker in front of it.
 ///
@@ -79,7 +50,7 @@ class _ResultLine {
   /// which then takes the card's own muted ink instead of a status colour.
   final AzTone? tone;
 
-  Color get color => tone?.fg ?? _CameraInk.onFaint;
+  Color get color => tone?.fg ?? CameraInk.onFaint;
 }
 
 /// The employee's own camera. Submits one frame as a check.
@@ -96,22 +67,18 @@ class IdentificationPage extends StatefulWidget {
 }
 
 class _IdentificationPageState extends State<IdentificationPage>
-    with WidgetsBindingObserver, RouteAware {
+    with WidgetsBindingObserver, RouteAware, CameraLifecycle {
   /// The thumbnail edge in the result card, and the width the captured JPEG is
   /// decoded to — a full ResolutionPreset.medium frame held at full size while
   /// the stream is still running is a real spike on a low-end handset.
   static const double _thumbSize = 60;
-
-  CameraController? _cameraController;
-  bool _isCameraDisposed = true;
 
   final FaceDetector _faceDetector = FaceDetector(
     options: FaceDetectorOptions(performanceMode: FaceDetectorMode.accurate),
   );
 
   bool _isSending = false;
-  XFile? _lastImage;
-  bool _isCameraStreamActive = false;
+  Uint8List? _lastImage;
   int _frameSkipCounter = 0;
   bool _showOverlay = false;
   bool _hasFaceDetected = false;
@@ -121,13 +88,6 @@ class _IdentificationPageState extends State<IdentificationPage>
   DateTime _lastDetectionTime = DateTime.now().subtract(
     const Duration(milliseconds: _detectionIntervalMs),
   );
-
-  /// True only once the camera has actually failed. Separating this from "not
-  /// ready yet" is what lets the fallback below be legible: the same four
-  /// states used to share one near-invisible line of text, so making it
-  /// readable without this flag would flash a hard error on every entry for the
-  /// second before `initialize()` returns.
-  bool _cameraFailed = false;
 
   _Capture? _capture;
 
@@ -143,10 +103,47 @@ class _IdentificationPageState extends State<IdentificationPage>
   String? _initialAddress;
   List<Face> _facesDetected = [];
 
-  /// The server has answered "cannot use this frame" at least once for the
-  /// person currently in front of the camera. Drives the hint escalation; reset
-  /// when they leave the frame or are finally recognised.
-  bool _unrecognised = false;
+  /// The server has said this account has no enrolled face.
+  ///
+  /// A fact about the account rather than about the frame, which is why it is
+  /// separate from [_missesInARow] and why nothing resets it: the signed-in
+  /// identity cannot change while this screen is up, so no later frame can make
+  /// it false. It short-circuits the escalation clock, which otherwise required
+  /// six unbroken seconds of face-in-frame to reach the same conclusion and in
+  /// practice never got there.
+  bool _notEnrolled = false;
+
+  /// The server has answered this person's check, and the screen is closing.
+  ///
+  /// Not a rate limit. Somebody who has just checked in is still standing in
+  /// front of their own phone reading the confirmation -- that is what anyone
+  /// would do, and the camera going on recognising them is correct. What is
+  /// wrong is asking again: the job is done, the page is already animating out,
+  /// and the only thing a second answer can do is make the first one worse.
+  ///
+  /// It did. The debounce absorbs a repeat and replies without a `logged_at`,
+  /// so the card that read "Đã chấm công 17:01:15" was repainted as a bare "Đã
+  /// chấm công" a second later -- the confirmed time vanishing in front of the
+  /// person it was confirming. The server was also doing two or three full
+  /// detect-and-embed passes for every real check, which the log shows plainly,
+  /// but that is the smaller half of it.
+  bool _completed = false;
+
+  /// Fired once. `mounted` is not the same as "this route is still on top": it
+  /// stays true for the whole exit transition, so a delayed pop could remove
+  /// the screen underneath after the user had already tapped back.
+  bool _popped = false;
+
+  /// A 403 has been answered, and its dialog is up or has been.
+  ///
+  /// Nothing pauses the capture loop while a dialog is on screen -- this page
+  /// subscribes to the route observer but implements none of its callbacks --
+  /// so without this the next frame a second later asked the same settled
+  /// question and pushed a second dialog on top of the last, once a second for
+  /// as long as somebody stood in front of the camera. One answer, one dialog.
+  ///
+  /// Never reset: a mismatch ends this page, so there is no run to resume.
+  bool _mismatchShown = false;
 
   /// When the current unbroken run of face-in-frame began, so the hint can
   /// escalate on how long recognition has been failing rather than on how many
@@ -154,15 +151,24 @@ class _IdentificationPageState extends State<IdentificationPage>
   DateTime? _faceSinceAt;
   DateTime? _lastFaceAt;
 
-  static const Duration _repositionAfter = Duration(seconds: 3);
-  static const Duration _notEnrolledAfter = Duration(seconds: 6);
-  static const Duration _faceLostAfter = Duration(milliseconds: 1500);
+  /// Consecutive answers of "cannot use this frame", NOT elapsed time.
+  ///
+  /// This used to be a clock measured from `_faceSinceAt` -- when the face
+  /// entered the frame -- which sounds equivalent and is not. Waiting for a GPS
+  /// fix takes up to about sixteen seconds with the face in shot the whole time,
+  /// so the FIRST 422 to arrive after it already read as "six seconds of
+  /// failure". One blurred frame then told a properly enrolled employee that
+  /// their account has no face and stopped uploading entirely, with no way back
+  /// but to take the phone away from their face for a second and a half --
+  /// which nothing on screen tells them to do.
+  ///
+  /// Counting the failures themselves cannot make that mistake. `home_page`
+  /// reached the same conclusion earlier and for the same reason.
+  int _missesInARow = 0;
 
-  Duration get _unrecognisedFor {
-    final since = _faceSinceAt;
-    if (since == null) return Duration.zero;
-    return DateTime.now().difference(since);
-  }
+  static const int _repositionAfterMisses = 3;
+  static const int _notEnrolledAfterMisses = 6;
+  static const Duration _faceLostAfter = Duration(milliseconds: 1500);
 
   /// Stop uploading once the screen has concluded the face is not enrolled.
   ///
@@ -172,7 +178,10 @@ class _IdentificationPageState extends State<IdentificationPage>
   /// that could never turn into anything. Nothing about the answer changes by
   /// asking again, so it stops asking and waits for a different person: the
   /// clock resets when the frame has been empty for [_faceLostAfter].
-  bool get _givenUp => _unrecognised && _unrecognisedFor >= _notEnrolledAfter;
+  bool get _givenUp =>
+      _notEnrolled ||
+      _completed ||
+      _missesInARow >= _notEnrolledAfterMisses;
 
   bool get _showResult => _showOverlay && _resultLines.isNotEmpty;
 
@@ -181,7 +190,7 @@ class _IdentificationPageState extends State<IdentificationPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _initLocationOnce();
-    _requestPermissions().then((_) => _initializeCamera());
+    _requestPermissions().then((_) => initializeCamera());
 
     _locationTimer = Timer.periodic(const Duration(minutes: 10), (timer) {
       _initLocationOnce();
@@ -201,10 +210,10 @@ class _IdentificationPageState extends State<IdentificationPage>
 
     // Stop the stream before disposing the controller: disposing mid-stream
     // throws on Android.
-    _stopCameraStream();
-    _cameraController?.dispose();
-    _cameraController = null;
-    _isCameraDisposed = true;
+    stopCameraStream();
+    cameraController?.dispose();
+    cameraController = null;
+    isCameraDisposed = true;
 
     _faceDetector.close();
     _locationTimer?.cancel();
@@ -212,31 +221,13 @@ class _IdentificationPageState extends State<IdentificationPage>
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_cameraController == null || !_cameraController!.value.isInitialized) {
-      return;
-    }
-    try {
-      if (state == AppLifecycleState.inactive ||
-          state == AppLifecycleState.paused) {
-        _stopCameraStream();
-        try {
-          _cameraController?.pausePreview();
-        } catch (_) {}
-      } else if (state == AppLifecycleState.resumed) {
-        try {
-          _cameraController?.resumePreview();
-        } catch (_) {}
-        if (!_isCameraStreamActive) {
-          _startCameraStream();
-        }
-      }
-    } catch (e) {
-      if (kDebugMode) print("Lifecycle camera error: $e");
-    }
-  }
-
+  /// Re-open the camera when this route comes back to the front.
+  ///
+  /// The subscription in `didChangeDependencies` existed already but no callback
+  /// was implemented, and `RouteAware`'s defaults are empty -- so it did nothing
+  /// at all. Three screens in this app open the camera, and whichever is pushed
+  /// on top of this one takes the device away; coming back left a controller
+  /// that had been torn down underneath us and a preview that never returned.
   Future<void> _requestPermissions() async {
     var cameraStatus = await Permission.camera.request();
     var locationStatus = await Permission.locationWhenInUse.request();
@@ -248,116 +239,29 @@ class _IdentificationPageState extends State<IdentificationPage>
     }
   }
 
-  Future<void> _initializeCamera() async {
-    if (await Permission.camera.status.isDenied) {
-      if (!mounted) return;
-      setState(() => _cameraFailed = true);
-      return;
-    }
-
-    try {
-      cameras = await availableCameras();
-
-      if (cameras?.isEmpty ?? true) {
-        if (!mounted) return;
-        setState(() => _cameraFailed = true);
-        return;
-      }
-
-      final camera = cameras!.firstWhere(
-        (c) => c.lensDirection == CameraLensDirection.front,
-        orElse: () => cameras!.first,
-      );
-
-      if (_cameraController != null) {
-        try {
-          await _cameraController!.dispose();
-        } catch (_) {}
-        _cameraController = null;
-      }
-
-      _cameraController = CameraController(
-        camera,
-        ResolutionPreset.medium,
-        enableAudio: false,
-        imageFormatGroup: Platform.isAndroid
-            ? ImageFormatGroup.yuv420
-            : ImageFormatGroup.bgra8888,
-      );
-
-      await _cameraController!.initialize();
-      _isCameraDisposed = false;
-
-      if (!mounted) return;
-      // Not a no-op: this is what swaps the "starting" state for the preview.
-      setState(() => _cameraFailed = false);
-
-      _startCameraStream();
-    } on CameraException catch (e) {
-      if (!mounted) return;
-      setState(() => _cameraFailed = true);
-      if (kDebugMode) {
-        print("CameraException initializing camera: ${e.description}");
-      }
-      _isCameraDisposed = true;
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _cameraFailed = true);
-      if (kDebugMode) {
-        print("Error initializing camera: $e");
-      }
-      _isCameraDisposed = true;
-    }
+  /// Forget a conclusion reached while this screen was away.
+  ///
+  /// [_notEnrolled] is a fact about the account, and the account cannot change
+  /// while this page is up -- but its ENROLMENT can. If HR registers this
+  /// person's face while the app sits in the background, coming back to a live
+  /// preview that will never upload again, still saying "liên hệ bộ phận nhân
+  /// sự", is wrong. Leaving and re-entering the page already fixed it; this
+  /// makes simply returning enough.
+  ///
+  /// A completed check is not re-armed: that screen is on its way out.
+  @override
+  void onCameraResumed() {
+    if (_completed) return;
+    if (!_notEnrolled && _missesInARow == 0) return;
+    setState(() {
+      _notEnrolled = false;
+      _missesInARow = 0;
+    });
   }
 
-  void _startCameraStream() {
-    if (!mounted) return;
-    if (_cameraController == null) return;
-    if (!_cameraController!.value.isInitialized) {
-      if (kDebugMode) print("Cannot start stream: Camera not initialized");
-      return;
-    }
-    if (_isCameraStreamActive) {
-      if (kDebugMode) print("Cannot start stream: Stream already active");
-      return;
-    }
-
-    try {
-      _cameraController!.startImageStream(_processCameraImage);
-      _isCameraStreamActive = true;
-
-      if (mounted) {
-        setState(() {});
-      }
-
-      if (kDebugMode) print("Camera stream started");
-    } catch (e) {
-      _isCameraStreamActive = false;
-      if (mounted) {
-        setState(() {});
-      }
-      if (kDebugMode) print("Error starting stream: $e");
-    }
-  }
-
-  void _stopCameraStream() {
-    if (_cameraController == null) return;
-
-    try {
-      if (_cameraController!.value.isStreamingImages) {
-        // stopImageStream throws if the controller is already disposed.
-        _cameraController!.stopImageStream();
-      }
-    } catch (e) {
-      if (kDebugMode) print("Error stopping stream: $e");
-    } finally {
-      _isCameraStreamActive = false;
-      if (kDebugMode) print("Camera stream stopped");
-    }
-  }
-
-  Future<void> _processCameraImage(CameraImage image) async {
-    if (!_isCameraStreamActive) return;
+  @override
+  Future<void> onCameraFrame(CameraImage image) async {
+    if (!isCameraStreamActive) return;
     if (_isSending) return;
 
     // Detection runs on at most one frame in three, and at most once a second:
@@ -377,40 +281,10 @@ class _IdentificationPageState extends State<IdentificationPage>
     _lastDetectionTime = now;
 
     try {
-      final WriteBuffer allBytes = WriteBuffer();
-      for (final Plane plane in image.planes) {
-        allBytes.putUint8List(plane.bytes);
-      }
-      final bytes = allBytes.done().buffer.asUint8List();
-
-      final Size imageSize = Size(
-        image.width.toDouble(),
-        image.height.toDouble(),
-      );
-
-      final camera = _cameraController!.description;
-      final sensorOrientation = camera.sensorOrientation;
-      final imageRotation =
-          InputImageRotationValue.fromRawValue(sensorOrientation) ??
-          InputImageRotation.rotation0deg;
-
-      final inputImageFormat =
-          InputImageFormatValue.fromRawValue(image.format.raw) ??
-          InputImageFormat.nv21;
-
-      final imageMetadata = InputImageMetadata(
-        size: imageSize,
-        rotation: imageRotation,
-        format: inputImageFormat,
-        bytesPerRow: image.planes.isNotEmpty
-            ? image.planes.first.bytesPerRow
-            : image.width,
-      );
-
-      final inputImage = InputImage.fromBytes(
-        bytes: bytes,
-        metadata: imageMetadata,
-      );
+      final sensorOrientation =
+          cameraController!.description.sensorOrientation;
+      final inputImage = inputImageFromCamera(image, sensorOrientation);
+      if (inputImage == null) return;
 
       final faces = await _faceDetector.processImage(inputImage);
 
@@ -427,7 +301,8 @@ class _IdentificationPageState extends State<IdentificationPage>
           // mean the guidance never reached its later steps.
           if (lost != null && now.difference(lost) > _faceLostAfter) {
             _faceSinceAt = null;
-            _unrecognised = false;
+            // A different person is about to stand here. They start clean.
+            _missesInARow = 0;
           }
         });
         return;
@@ -444,13 +319,18 @@ class _IdentificationPageState extends State<IdentificationPage>
       // The face is there but the answer is already known. Keep the preview and
       // the brackets running -- they are what tells the person the screen is
       // still awake -- but stop paying for a round trip that cannot change.
-      if (_givenUp) return;
+      //
+      // `_mismatchShown` is checked here as well as at the call site because
+      // backgrounding the app and returning restarts the stream from
+      // `didChangeAppLifecycleState`, which would otherwise resume posting
+      // frames that can only 403 again behind the dialog.
+      if (_givenUp || _mismatchShown) return;
 
       _isSending = true;
-      await _takePictureAndSend();
+      await _sendCheck(image, sensorOrientation);
     } catch (e, st) {
       if (kDebugMode) {
-        print("Error in _processCameraImage: $e\n$st");
+        print("Error in onCameraFrame: $e\n$st");
       }
       if (!mounted) return;
       setState(() {
@@ -547,15 +427,37 @@ class _IdentificationPageState extends State<IdentificationPage>
   /// No direction, no user name, no client-supplied timestamp: the server records
   /// the instant itself, from the database clock, so a handset with a drifting
   /// clock cannot file a check under the wrong business day.
-  Future<void> _takePictureAndSend() async {
-    if (_cameraController == null || !_cameraController!.value.isInitialized) {
+  Future<void> _sendCheck(CameraImage frame, int rotation) async {
+    if (cameraController == null || !cameraController!.value.isInitialized) {
       if (!mounted) return;
       setState(() {});
       return;
     }
 
     try {
-      final file = await _cameraController!.takePicture();
+      // Encoded from the frame the detector just judged, never
+      // `takePicture()`. This was the last caller of it left in the app -- the
+      // kiosk and the enrolment screen were moved off it deliberately -- and it
+      // is what crashed the process twice this afternoon.
+      //
+      // A still capture runs its own request through the camera HAL and the
+      // plugin calls `unlockAutoFocus()` from the completion callback. That
+      // callback checks whether the capture session is null and NOT whether the
+      // device is closed, and it catches only CameraAccessException -- so if the
+      // controller has been disposed in between, an IllegalStateException lands
+      // on the CameraBackground thread, uncaught, and kills the process. This
+      // screen disposes its controller a second after a successful check, on the
+      // way out, which is squarely inside that window. The same race replied
+      // twice on the platform channel and produced "Reply already submitted".
+      //
+      // Encoding the stream frame removes the still capture entirely, and with
+      // it the shutter lag, the focus hunt and the mis-decoded red preview
+      // frame that `encodePreviewFrame` was written to avoid.
+      final jpeg = await encodePreviewFrame(frame, rotation: rotation);
+      if (jpeg == null) {
+        if (kDebugMode) print('Could not encode the frame; skipping this one');
+        return;
+      }
 
       // Location is attached when it is known and simply left out when it is
       // not. v1 refused to send at all without a fix, which meant an employee
@@ -571,81 +473,93 @@ class _IdentificationPageState extends State<IdentificationPage>
       _setCapture(_Capture.sending);
 
       final outcome = await Api.attendance.mobileCheck(
-        filePath: file.path,
+        bytes: jpeg,
         latitude: _initialPosition?.latitude,
         longitude: _initialPosition?.longitude,
       );
 
       if (!mounted) return;
 
-      if (outcome.recorded) {
-        final time = outcome.loggedAt == null
-            ? ''
-            : DateFormat('HH:mm:ss').format(outcome.loggedAt!);
-        final where = _initialAddress ?? 'Không rõ vị trí';
+      // `recorded: false` gets the same answer as `true`, deliberately.
+      //
+      // It means the debounce absorbed a second check inside the same minute.
+      // That is a detail of how the row is written, not something the person
+      // holding the phone did or can act on: they tapped Chấm công, and their
+      // attendance is on the record either way. Reporting it put an extra card
+      // in front of somebody one second after showing them a tick, to tell them
+      // nothing they could use.
+      //
+      // The kiosk still separates the two, and should: it faces a queue, and
+      // "Bạn vừa chấm công rồi" is what stops one person standing there waiting
+      // for a second tick while everybody behind them waits too.
+      //
+      // The time is omitted rather than blank when the server did not send one,
+      // which is the debounce case -- no row was written, so there is no moment
+      // to name.
+      final time = outcome.loggedAt == null
+          ? ''
+          : ' ${DateFormat('HH:mm:ss').format(outcome.loggedAt!)}';
+      final where = _initialAddress ?? 'Không rõ vị trí';
 
-        setState(() {
-          // Recognised, so the run of misses is over.
-          _unrecognised = false;
-          _lastImage = file;
-          _resultKind = _ResultKind.recorded;
-          _resultLines = [
-            _ResultLine(
-              'Đã chấm công $time',
-              icon: Icons.check_circle_outline,
-              tone: AzTone.success,
-            ),
-            // The whole line goes away when the server did not score the match.
-            if (outcome.confidence != null)
-              _ResultLine(
-                'Độ khớp: '
-                '${(outcome.confidence! * 100).toStringAsFixed(1)}%',
-                icon: Icons.verified_outlined,
-                tone: AzTone.success,
-              ),
-            _ResultLine(where, icon: Icons.place_outlined),
-          ];
-          _showOverlay = true;
-        });
-
-        await _sayHello(Session.instance.employee?.displayName ?? 'bạn');
-        if (!mounted) return;
-        Future.delayed(const Duration(seconds: 1), () {
-          if (mounted) Navigator.pop(context, true);
-        });
-        return;
-      }
-
-      // Recorded == false is not a failure: the database absorbed a second check
-      // inside the debounce window. Saying so is reassurance, not an error.
       setState(() {
-        _unrecognised = false;
-        _lastImage = file;
-        _resultKind = _ResultKind.duplicate;
+        // Recognised, so the run of misses is over -- and so is this screen's
+        // job. See [_completed].
+        _missesInARow = 0;
+        _completed = true;
+        _lastImage = jpeg;
+        _resultKind = _ResultKind.recorded;
         _resultLines = [
           _ResultLine(
-            outcome.reason ?? 'Vừa chấm công xong',
-            icon: Icons.info_outline,
-            tone: AzTone.info,
+            'Đã chấm công$time',
+            icon: Icons.check_circle_outline,
+            tone: AzTone.success,
           ),
+          // No match score. It was the one number on this card an employee could
+          // not act on, and a percentage shown beside somebody's own attendance
+          // is an invitation to argue with the recogniser about a figure that
+          // decides nothing -- the check is already recorded by the time this is
+          // drawn. It is still on the record and still visible where it is
+          // useful: `logs_page` shows it to HR against each check.
+          _ResultLine(where, icon: Icons.place_outlined),
         ];
         _showOverlay = true;
       });
-      Future.delayed(const Duration(milliseconds: 1500), () {
-        if (mounted) Navigator.pop(context, true);
-      });
+
+      // Spoken only for a check that actually wrote a row. Greeting somebody
+      // again for one the debounce swallowed is the same noise in another
+      // medium.
+      if (outcome.recorded) {
+        await _sayHello(Session.instance.employee?.displayName ?? 'bạn');
+        if (!mounted) return;
+      }
+      _popSoon(const Duration(seconds: 1));
+      return;
     } on ApiException catch (error) {
       if (!mounted) return;
 
       if (error.isForbidden) {
         // The signed-in identity is authoritative and the face has to agree with
         // it. v1 compared the recognised name against a client-supplied string.
-        showDialog(
+        //
+        // A 403 is a settled answer -- this face is not this account, and no
+        // further frame of the same person can change that -- so it is asked
+        // once and it ends the page. The guard and the stopped stream are what
+        // make that true: the capture loop runs on regardless of what is on
+        // screen, so the previous version pushed one of these dialogs a second
+        // until the user gave up, and every OK tap then ate two routes off the
+        // stack instead of one.
+        if (_mismatchShown) return;
+        _mismatchShown = true;
+        stopCameraStream();
+
+        // Taken before the await, because this State's `context` is what the
+        // pop below cannot use once the dialog has closed the page over it.
+        final navigator = Navigator.of(context);
+
+        await showDialog<void>(
           context: context,
-          // Barrier-dismissible, as it has always been. Tapping outside skips
-          // the double pop and leaves the user on a live camera that will 403
-          // again -- changing that is a decision about behaviour, not styling.
-          builder: (_) => AlertDialog(
+          // Barrier-dismissible, as it has always been.
+          builder: (dialogContext) => AlertDialog(
             icon: const Icon(
               Icons.person_off_outlined,
               color: AppColors.danger,
@@ -656,15 +570,28 @@ class _IdentificationPageState extends State<IdentificationPage>
             ),
             actions: [
               TextButton(
-                onPressed: () {
-                  Navigator.pop(context);
-                  Navigator.pop(context, false);
-                },
+                // The dialog's own context. Popping the page's navigator from
+                // in here took the route *under* the dialog rather than the
+                // dialog itself -- so the second pop of the pair ate whatever
+                // was beneath, which is how repeated taps walked the user back
+                // to the home screen -- and once the page had gone it threw on
+                // a deactivated ancestor, leaving a dialog nothing could close.
+                onPressed: () => Navigator.pop(dialogContext),
                 child: const Text('OK'),
               ),
             ],
           ),
         );
+
+        // Whatever closed the dialog -- the button, the barrier or the system
+        // back gesture -- leaves the camera. This is a behaviour change on the
+        // barrier and the back gesture, which used to drop the user back onto
+        // the running camera: with the analysis stream stopped that is now a
+        // live preview that can never produce another answer, and leaving them
+        // there to watch it would be worse than the 403 loop it replaces.
+        // This is the one pop; there is no longer a pair of them to get wrong.
+        if (!mounted) return;
+        navigator.pop(false);
         return;
       }
 
@@ -675,13 +602,38 @@ class _IdentificationPageState extends State<IdentificationPage>
       // long as recognition kept missing. It now says nothing here and lets the
       // hint strip escalate instead: keep trying, then reposition, then tell
       // them their face is not enrolled.
-      if (error.isUnprocessable) {
-        _unrecognised = true;
-        setState(() {});
+      // Terminal, and separated from the rest of 422 for that reason. The
+      // escalation below is a clock: it needs the face to stay in frame for six
+      // unbroken seconds before it will say the account is not enrolled, and
+      // `_faceSinceAt` restarts the moment the face slips out. Somebody signed
+      // in on an account with no enrolled face never sat still that long, so the
+      // hint stayed on its default branch -- "Đã nhận diện khuôn mặt, giữ yên",
+      // which is not true of them -- alternating with "Đang gửi chấm công ..."
+      // once a second for as long as they stood there. Reported from the admin
+      // account, which has no face and never will.
+      //
+      // No frame can change this answer, so the screen stops asking rather than
+      // waiting out a timer that will never elapse.
+      if (error.isNoFaceEnrolled) {
+        setState(() {
+          _notEnrolled = true;
+        });
         return;
       }
 
+      if (error.isUnprocessable) {
+        setState(() {
+          _missesInARow++;
+        });
+        return;
+      }
+
+      // Counted as a miss too, so a server that is down or unreachable stops
+      // the loop instead of painting a red card on and off once a second for as
+      // long as somebody stands there -- which reads, from a hand's length away,
+      // as the app rejecting them over and over.
       setState(() {
+        _missesInARow++;
         _resultKind = _ResultKind.failed;
         _resultLines = [
           _ResultLine(
@@ -736,34 +688,37 @@ class _IdentificationPageState extends State<IdentificationPage>
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // Do not re-parent, pad or inset anything from here down to
-              // CameraPreview. As the first non-positioned child of an expanded
-              // Stack it gets tight constraints, so the AspectRatio never
-              // applies and the preview is stretch-filled to the SafeArea box --
-              // and _FacePainter's scale factors and offsets are calibrated
-              // against exactly that stretch.
+              // Fills the box by cropping, never by stretching.
+              //
+              // This used to hand `CameraPreview` the Stack's tight constraints
+              // and let the sensor frame be pulled to whatever shape the screen
+              // is. `CameraPreview` wraps itself in an `AspectRatio` and so did
+              // the code here, but neither can do anything under tight
+              // constraints, so both were inert and every face came out
+              // elongated -- 26% on the 800x1340 tablet, 47% on a 1080x2124
+              // handset, which is where it was finally noticed.
+              //
+              // A `SizedBox` at the sensor's own rotated dimensions gives the
+              // preview the loose box it needs, and `BoxFit.cover` scales that
+              // box up on ONE factor until it covers the screen. What does not
+              // fit is clipped, which is the right trade at a camera: losing a
+              // strip of the edges costs nothing, and the face in the middle
+              // keeps its proportions.
+              //
+              // `_FacePainter` reproduces exactly this transform. The two must
+              // be changed together or the brackets slide off the faces.
               Builder(
                 key: const ValueKey('preview'),
                 builder: (context) {
                   if (!mounted ||
-                      _isCameraDisposed ||
-                      _cameraController == null ||
-                      !_cameraController!.value.isInitialized) {
-                    return _cameraFailed
+                      isCameraDisposed ||
+                      cameraController == null ||
+                      !cameraController!.value.isInitialized) {
+                    return cameraFailed
                         ? _cameraUnavailable(isTablet)
                         : _cameraStarting();
                   }
-                  final controller = _cameraController!;
-                  final previewSize = controller.value.previewSize;
-                  final aspectRatio =
-                      (previewSize?.height ?? 16) / (previewSize?.width ?? 9);
-                  return Visibility(
-                    visible: _cameraController != null && !_isCameraDisposed,
-                    child: AspectRatio(
-                      aspectRatio: aspectRatio,
-                      child: CameraPreview(controller),
-                    ),
-                  );
+                  return CameraPreviewBox(controller: cameraController!);
                 },
               ),
 
@@ -774,19 +729,19 @@ class _IdentificationPageState extends State<IdentificationPage>
               // card's entry animation are torn down and restarted mid-flight.
               DecoratedBox(
                 key: const ValueKey('scrim'),
-                decoration: BoxDecoration(gradient: _CameraInk.scrim),
+                decoration: BoxDecoration(gradient: CameraInk.scrim),
               ),
 
               if (_hasFaceDetected &&
                   _facesDetected.isNotEmpty &&
-                  _cameraController != null &&
-                  _cameraController!.value.isInitialized)
+                  cameraController != null &&
+                  cameraController!.value.isInitialized)
                 FaceBoundingBox(
                   key: const ValueKey('brackets'),
                   faces: _facesDetected,
-                  cameraController: _cameraController!,
+                  cameraController: cameraController!,
                   isFrontCamera:
-                      _cameraController!.description.lensDirection ==
+                      cameraController!.description.lensDirection ==
                       CameraLensDirection.front,
                 ),
 
@@ -797,8 +752,8 @@ class _IdentificationPageState extends State<IdentificationPage>
                 child: AzCircleButton(
                   icon: Icons.arrow_back,
                   tooltip: 'Quay lại',
-                  background: _CameraInk.chip,
-                  foreground: _CameraInk.on,
+                  background: CameraInk.chip,
+                  foreground: CameraInk.on,
                   // The system back gesture has always popped with null and the
                   // caller refetches the day either way, so this does the same.
                   onPressed: () => Navigator.maybePop(context),
@@ -852,13 +807,13 @@ class _IdentificationPageState extends State<IdentificationPage>
   }
 
   /// The second or so before `initialize()` returns. Deliberately not the
-  /// failure state: see [_cameraFailed].
+  /// failure state: see [cameraFailed].
   Widget _cameraStarting() {
     return const Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          CircularProgressIndicator(strokeWidth: 2.5, color: _CameraInk.on),
+          CircularProgressIndicator(strokeWidth: 2.5, color: CameraInk.on),
           SizedBox(height: AppSpace.lg),
           Text('Đang khởi động camera ...', style: AppText.prose),
         ],
@@ -879,7 +834,7 @@ class _IdentificationPageState extends State<IdentificationPage>
             Icon(
               Icons.no_photography_outlined,
               size: 44,
-              color: _CameraInk.onFaint,
+              color: CameraInk.onFaint,
             ),
             const SizedBox(height: AppSpace.lg),
             Text(
@@ -888,13 +843,13 @@ class _IdentificationPageState extends State<IdentificationPage>
               style: AppText.scaled(
                 AppText.headingSm,
                 isTablet,
-              ).copyWith(color: _CameraInk.on),
+              ).copyWith(color: CameraInk.on),
             ),
             const SizedBox(height: AppSpace.sm),
             Text(
               'Không truy cập được camera. Kiểm tra quyền camera trong cài đặt thiết bị.',
               textAlign: TextAlign.center,
-              style: AppText.body.copyWith(color: _CameraInk.onFaint),
+              style: AppText.body.copyWith(color: CameraInk.onFaint),
             ),
           ],
         ),
@@ -919,12 +874,10 @@ class _IdentificationPageState extends State<IdentificationPage>
               vertical: AppSpace.md,
             ),
             decoration: BoxDecoration(
-              color: _CameraInk.chip,
+              color: CameraInk.chip,
               borderRadius: BorderRadius.circular(AppRadius.lg),
               border: Border.all(
-                color: _hintIsWarning
-                    ? AppColors.warning
-                    : _CameraInk.hairline,
+                color: _hintIsWarning ? AppColors.warning : CameraInk.hairline,
                 width: _hintIsWarning ? 2 : 1,
               ),
             ),
@@ -937,14 +890,14 @@ class _IdentificationPageState extends State<IdentificationPage>
                   child: busy
                       ? const CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: _CameraInk.on,
+                          color: CameraInk.on,
                         )
                       : Icon(
                           _hintIcon,
                           size: 18,
                           color: _hintIsWarning
                               ? AppColors.warning
-                              : _CameraInk.on,
+                              : CameraInk.on,
                         ),
                 ),
                 const SizedBox(width: AppSpace.sm),
@@ -971,23 +924,29 @@ class _IdentificationPageState extends State<IdentificationPage>
   /// carry out themselves; only after that does the screen conclude that their
   /// face was never enrolled -- which, for a signed-in employee, is a thing
   /// only HR can put right.
+  /// True once the screen has concluded the account has no enrolled face --
+  /// either because the server said so outright, or because the clock ran out.
+  bool get _concludedNotEnrolled =>
+      _notEnrolled || _missesInARow >= _notEnrolledAfterMisses;
+
   String get _hintLabel => switch (_capture) {
+    // Ahead of everything, including the capture states: once this is settled
+    // the screen has stopped uploading, so a stale "Đang gửi chấm công ..."
+    // must not be left sitting on top of the one message that matters.
+    _ when _concludedNotEnrolled =>
+      'Tài khoản này chưa đăng ký khuôn mặt. Vui lòng liên hệ bộ phận nhân sự.',
     _Capture.locating => 'Đang lấy vị trí ...',
     _Capture.sending => 'Đang gửi chấm công ...',
     null when !_hasFaceDetected => 'Đưa khuôn mặt vào giữa khung',
-    null when _unrecognised && _unrecognisedFor >= _notEnrolledAfter =>
-      'Khuôn mặt của bạn chưa được đăng ký. Vui lòng liên hệ bộ phận nhân sự.',
-    null when _unrecognised && _unrecognisedFor >= _repositionAfter =>
+    null when _missesInARow >= _repositionAfterMisses =>
       'Vui lòng nhìn thẳng vào camera, tránh ngược sáng',
     null => 'Đã nhận diện khuôn mặt, giữ yên',
   };
 
   IconData get _hintIcon {
+    if (_concludedNotEnrolled) return Icons.person_off_outlined;
     if (!_hasFaceDetected) return Icons.center_focus_weak;
-    if (_unrecognised && _unrecognisedFor >= _notEnrolledAfter) {
-      return Icons.person_off_outlined;
-    }
-    if (_unrecognised && _unrecognisedFor >= _repositionAfter) {
+    if (_missesInARow >= _repositionAfterMisses) {
       return Icons.face_retouching_off;
     }
     return Icons.face_retouching_natural;
@@ -995,15 +954,14 @@ class _IdentificationPageState extends State<IdentificationPage>
 
   /// Amber once the screen has concluded the face is not enrolled. Nobody did
   /// anything wrong, so it never goes red.
-  bool get _hintIsWarning =>
-      _hasFaceDetected &&
-      _capture == null &&
-      _unrecognised &&
-      _unrecognisedFor >= _notEnrolledAfter;
+  ///
+  /// No longer requires a face in the frame: the conclusion is about the
+  /// account, and hiding the only actionable message the moment somebody looks
+  /// away is how it went unread.
+  bool get _hintIsWarning => _concludedNotEnrolled;
 
   Color get _resultAccent => switch (_resultKind) {
     _ResultKind.recorded => AppColors.success,
-    _ResultKind.duplicate => AppColors.info,
     _ResultKind.failed => AppColors.danger,
     null => AppColors.unknown,
   };
@@ -1033,11 +991,11 @@ class _IdentificationPageState extends State<IdentificationPage>
         // The same surface as the result card 12pt below, not a page-white one:
         // both are drawn on live video, and a lifted white card with a soft
         // shadow is the language of the list screens, where there is a page to
-        // lift off. See [_CameraInk].
+        // lift off. See [CameraInk].
         decoration: BoxDecoration(
-          color: _CameraInk.card,
+          color: CameraInk.card,
           borderRadius: BorderRadius.circular(AppRadius.md),
-          border: Border.all(color: _CameraInk.hairline),
+          border: Border.all(color: CameraInk.hairline),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1057,7 +1015,7 @@ class _IdentificationPageState extends State<IdentificationPage>
             const SizedBox(height: AppSpace.sm),
             Text(
               'Hoàn thành',
-              style: AppText.chip.copyWith(color: _CameraInk.onFaint),
+              style: AppText.chip.copyWith(color: CameraInk.onFaint),
             ),
           ],
         ),
@@ -1077,7 +1035,7 @@ class _IdentificationPageState extends State<IdentificationPage>
     return Container(
       padding: const EdgeInsets.all(AppSpace.md),
       decoration: BoxDecoration(
-        color: _CameraInk.card,
+        color: CameraInk.card,
         borderRadius: BorderRadius.circular(AppRadius.md),
         border: Border.all(color: accent),
       ),
@@ -1092,13 +1050,17 @@ class _IdentificationPageState extends State<IdentificationPage>
               child: SizedBox(
                 height: _thumbSize,
                 width: _thumbSize,
+                // From memory, not from a temp file: the frame is encoded in
+                // this process now rather than written out by a still capture,
+                // so there is no path on disk to read back.
                 child: _lastImage != null
-                    ? Image.file(
-                        File(_lastImage!.path),
+                    ? Image.memory(
+                        _lastImage!,
                         fit: BoxFit.cover,
                         cacheWidth: (_thumbSize * ratio).round(),
+                        gaplessPlayback: true,
                       )
-                    : const Icon(Icons.person, size: 40, color: _CameraInk.on),
+                    : const Icon(Icons.person, size: 40, color: CameraInk.on),
               ),
             ),
           ),
@@ -1120,6 +1082,20 @@ class _IdentificationPageState extends State<IdentificationPage>
     );
   }
 
+  /// Leave, once, and only if this screen is still the one on top.
+  ///
+  /// The user may well have pressed back while the confirmation was up; popping
+  /// then takes the screen BELOW this one and lands them two pages back, or on
+  /// nothing at all.
+  void _popSoon(Duration after) {
+    Future.delayed(after, () {
+      if (!mounted || _popped) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      _popped = true;
+      Navigator.pop(context, true);
+    });
+  }
+
   /// One line of the result card: the marker, then the wording.
   ///
   /// [lead] is the verdict line and carries the weight; anything after it is
@@ -1133,8 +1109,8 @@ class _IdentificationPageState extends State<IdentificationPage>
         ? AppText.scaled(
             AppText.headingSm,
             isTablet,
-          ).copyWith(color: _CameraInk.on)
-        : AppText.meta.copyWith(color: _CameraInk.onFaint);
+          ).copyWith(color: CameraInk.on)
+        : AppText.meta.copyWith(color: CameraInk.onFaint);
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1153,232 +1129,3 @@ class _IdentificationPageState extends State<IdentificationPage>
   }
 }
 
-class FaceBoundingBox extends StatefulWidget {
-  final List<Face> faces;
-  final CameraController cameraController;
-  final bool isFrontCamera;
-
-  const FaceBoundingBox({
-    super.key,
-    required this.faces,
-    required this.cameraController,
-    this.isFrontCamera = true,
-  });
-
-  @override
-  State<FaceBoundingBox> createState() => _FaceBoundingBoxState();
-}
-
-class _FaceBoundingBoxState extends State<FaceBoundingBox>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _glowAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 1),
-    )..repeat(reverse: true);
-
-    _glowAnimation = Tween<double>(
-      begin: 0.2,
-      end: 0.6,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.cameraController.value.isInitialized) {
-      return const SizedBox.shrink();
-    }
-
-    // The full screen, status bar included -- not the SafeArea box this paints
-    // into. The offsets in _FacePainter.paint exist to reconcile the two.
-    final screenSize = MediaQuery.of(context).size;
-    final previewSize = widget.cameraController.value.previewSize;
-    if (previewSize == null) return const SizedBox.shrink();
-
-    // Independent axes on purpose: the preview is stretch-filled rather than
-    // letterboxed, so one uniform scale would not track it.
-    double scaleX = screenSize.width / previewSize.height;
-    double scaleY = screenSize.height / previewSize.width;
-
-    return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: _glowAnimation,
-        builder: (context, child) {
-          return CustomPaint(
-            painter: _FacePainter(
-              faces: widget.faces,
-              scaleX: scaleX,
-              scaleY: scaleY,
-              isFrontCamera: widget.isFrontCamera,
-              screenWidth: screenSize.width,
-              screenHeight: screenSize.height,
-              previewWidth: previewSize.width,
-              previewHeight: previewSize.height,
-              glowOpacity: _glowAnimation.value,
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _FacePainter extends CustomPainter {
-  final List<Face> faces;
-  final double scaleX;
-  final double scaleY;
-  final bool isFrontCamera;
-  final double screenWidth;
-  final double screenHeight;
-  final double previewWidth;
-  final double previewHeight;
-  final double glowOpacity;
-
-  _FacePainter({
-    required this.faces,
-    required this.scaleX,
-    required this.scaleY,
-    this.isFrontCamera = true,
-    required this.screenWidth,
-    required this.screenHeight,
-    required this.previewWidth,
-    required this.previewHeight,
-    this.glowOpacity = 0.3,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final basePaint = Paint()
-      // Pure white: the bracket has to read against whatever the sensor sees,
-      // and no palette colour survives both a night shot and a bright window.
-      ..color = _CameraInk.on
-      ..strokeWidth = 3
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    // The glow is the one place on this screen with room for brand colour: it
-    // sits directly on top of the white stroke, so it never has to carry the
-    // contrast on its own.
-    final glowPaint = Paint()
-      ..shader = LinearGradient(
-        colors: [
-          AppColors.accent.withValues(alpha: glowOpacity * 0.7),
-          AppColors.accent.withValues(alpha: glowOpacity),
-        ],
-      ).createShader(Rect.fromLTWH(0, 0, screenWidth, screenHeight))
-      ..strokeWidth = 6
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    const cornerLength = 20.0;
-    const cornerCurve = 6.0;
-
-    final previewRatio = previewWidth / previewHeight;
-    final screenRatio = screenWidth / screenHeight;
-    double yOffset = 0;
-    if (screenRatio > previewRatio) {
-      final fittedHeight = screenWidth / previewRatio;
-      yOffset = (screenHeight - fittedHeight) / 2;
-    }
-
-    // Measured, not derived: the scale factors above are computed from the full
-    // screen height while this canvas is laid out inside SafeArea, and these two
-    // constants are what close the gap on the devices this shipped on. They are
-    // only correct for the current layout box -- an app bar, a padded Stack or a
-    // preview that is inset or given rounded corners slides every bracket off
-    // the faces, and nothing but looking at a device will catch it.
-    const double fixedYOffset = -52;
-    const double fixedXOffset = 10;
-
-    for (var face in faces) {
-      double left = face.boundingBox.left * scaleX + fixedXOffset;
-      double top = face.boundingBox.top * scaleY + yOffset + fixedYOffset;
-      double right = face.boundingBox.right * scaleX + fixedXOffset;
-      double bottom = face.boundingBox.bottom * scaleY + yOffset + fixedYOffset;
-
-      if (isFrontCamera) {
-        double tmpLeft = left;
-        left = screenWidth - right;
-        right = screenWidth - tmpLeft;
-      }
-
-      void drawCorner(Offset start, Offset mid, Offset end) {
-        final path = Path();
-        path.moveTo(start.dx, start.dy);
-        path.quadraticBezierTo(mid.dx, mid.dy, end.dx, end.dy);
-        canvas.drawPath(path, basePaint);
-        canvas.drawPath(path, glowPaint);
-      }
-
-      // Top-left
-      drawCorner(
-        Offset(left, top + cornerCurve),
-        Offset(left, top),
-        Offset(left + cornerCurve, top),
-      );
-      drawCorner(
-        Offset(left + cornerCurve, top),
-        Offset(left + cornerLength, top),
-        Offset(left + cornerLength, top),
-      );
-
-      drawCorner(
-        Offset(left, top + cornerCurve),
-        Offset(left, top + cornerLength),
-        Offset(left, top + cornerLength),
-      );
-
-      // Top-right
-      drawCorner(
-        Offset(right - cornerCurve, top),
-        Offset(right, top),
-        Offset(right, top + cornerCurve),
-      );
-      drawCorner(
-        Offset(right - cornerLength, top),
-        Offset(right - cornerLength, top),
-        Offset(right - cornerCurve, top),
-      );
-
-      // Bottom-left
-      drawCorner(
-        Offset(left, bottom - cornerCurve),
-        Offset(left, bottom),
-        Offset(left + cornerCurve, bottom),
-      );
-      drawCorner(
-        Offset(left + cornerCurve, bottom),
-        Offset(left + cornerLength, bottom),
-        Offset(left + cornerLength, bottom),
-      );
-
-      // Bottom-right
-      drawCorner(
-        Offset(right - cornerCurve, bottom),
-        Offset(right, bottom),
-        Offset(right, bottom - cornerCurve),
-      );
-      drawCorner(
-        Offset(right - cornerLength, bottom),
-        Offset(right - cornerLength, bottom),
-        Offset(right - cornerCurve, bottom),
-      );
-    }
-  }
-
-  // The glow alpha changes on every vsync while a face is on screen, so there is
-  // never a frame where the previous painting is still valid.
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
-}

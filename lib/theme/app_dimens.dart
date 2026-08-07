@@ -43,30 +43,18 @@ abstract final class AppRadius {
 abstract final class AppShadow {
   /// Figma "shadow-xs" -- what inputs and resting cards carry.
   static const List<BoxShadow> xs = [
-    BoxShadow(
-      color: Color(0x0D0A0D12),
-      offset: Offset(0, 1),
-      blurRadius: 2,
-    ),
+    BoxShadow(color: Color(0x0D0A0D12), offset: Offset(0, 1), blurRadius: 2),
   ];
 
   /// A lifted card on a white page.
   static const List<BoxShadow> sm = [
-    BoxShadow(
-      color: Color(0x140A0D12),
-      offset: Offset(0, 2),
-      blurRadius: 8,
-    ),
+    BoxShadow(color: Color(0x140A0D12), offset: Offset(0, 2), blurRadius: 8),
   ];
 
   /// The navigation bar, which has to separate from a photograph as well as
   /// from a white page.
   static const List<BoxShadow> nav = [
-    BoxShadow(
-      color: Color(0x1A000000),
-      offset: Offset(0, -2),
-      blurRadius: 12,
-    ),
+    BoxShadow(color: Color(0x1A000000), offset: Offset(0, -2), blurRadius: 12),
   ];
 }
 
@@ -76,8 +64,24 @@ abstract final class AppShadow {
 abstract final class AppBreakpoint {
   static const double tablet = 600;
 
-  static bool isTablet(BuildContext context) =>
-      MediaQuery.sizeOf(context).width >= tablet;
+  /// A tablet layout needs height to put a list in, not only width to spread it.
+  ///
+  /// Width on its own called a phone held sideways a tablet. This handset is
+  /// 851x393 logical in landscape, so the 600 above passes on the long edge while
+  /// barely 90 of those 393 pixels survive the title, the filter row and the nav
+  /// bar. The roster then drew in two columns -- which halves the content height
+  /// while the ListView carries its scroll offset across the relayout in raw
+  /// pixels -- so anyone who had scrolled down landed in the padding past the last
+  /// card and read it as the list having vanished.
+  ///
+  /// 480 sits above every phone in landscape (360-430) and below every tablet in
+  /// either orientation (533 and up), so a real tablet keeps its layout in both.
+  static const double tabletMinHeight = 480;
+
+  static bool isTablet(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return size.width >= tablet && size.height >= tabletMinHeight;
+  }
 
   /// Widest a form or a reading column is ever allowed to get. Past this,
   /// centring beats stretching.

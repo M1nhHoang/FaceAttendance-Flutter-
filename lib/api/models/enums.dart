@@ -24,9 +24,9 @@ enum Role {
   final String label;
 
   static Role parse(Object? value) => values.firstWhere(
-        (role) => role.wire == value,
-        orElse: () => Role.employee,
-      );
+    (role) => role.wire == value,
+    orElse: () => Role.employee,
+  );
 
   /// May read other people's records: `?employee_id=all` is accepted for these.
   /// Mirrors `api.auth.PRIVILEGED`.
@@ -51,9 +51,9 @@ enum EmployeeStatus {
   final String label;
 
   static EmployeeStatus parse(Object? value) => values.firstWhere(
-        (status) => status.wire == value,
-        orElse: () => EmployeeStatus.active,
-      );
+    (status) => status.wire == value,
+    orElse: () => EmployeeStatus.active,
+  );
 }
 
 /// Where a check came from, which is also how much it is trusted.
@@ -68,9 +68,9 @@ enum CheckSource {
   final String label;
 
   static CheckSource parse(Object? value) => values.firstWhere(
-        (source) => source.wire == value,
-        orElse: () => CheckSource.mobile,
-      );
+    (source) => source.wire == value,
+    orElse: () => CheckSource.mobile,
+  );
 }
 
 /// What KIND of day a closed day was -- not how good it was.
@@ -91,9 +91,9 @@ enum DayStatus {
   final String label;
 
   static DayStatus parse(Object? value) => values.firstWhere(
-        (status) => status.wire == value,
-        orElse: () => DayStatus.unknown,
-      );
+    (status) => status.wire == value,
+    orElse: () => DayStatus.unknown,
+  );
 }
 
 /// The verdict for one deviation, computed by the server at read time.
@@ -114,9 +114,9 @@ enum Penalty {
   final String label;
 
   static Penalty parse(Object? value) => values.firstWhere(
-        (penalty) => penalty.wire == value,
-        orElse: () => Penalty.unknown,
-      );
+    (penalty) => penalty.wire == value,
+    orElse: () => Penalty.unknown,
+  );
 
   bool get isViolation => this == Penalty.violation;
 
@@ -142,9 +142,9 @@ enum PresenceStatus {
   final String label;
 
   static PresenceStatus parse(Object? value) => values.firstWhere(
-        (status) => status.wire == value,
-        orElse: () => PresenceStatus.unknown,
-      );
+    (status) => status.wire == value,
+    orElse: () => PresenceStatus.unknown,
+  );
 }
 
 enum FaceVariant {
@@ -166,9 +166,9 @@ enum DeviceKind {
   final String label;
 
   static DeviceKind parse(Object? value) => values.firstWhere(
-        (kind) => kind.wire == value,
-        orElse: () => DeviceKind.station,
-      );
+    (kind) => kind.wire == value,
+    orElse: () => DeviceKind.station,
+  );
 }
 
 enum NotificationChannel {
@@ -181,9 +181,9 @@ enum NotificationChannel {
   final String wire;
 
   static NotificationChannel parse(Object? value) => values.firstWhere(
-        (channel) => channel.wire == value,
-        orElse: () => NotificationChannel.app,
-      );
+    (channel) => channel.wire == value,
+    orElse: () => NotificationChannel.app,
+  );
 }
 
 /// `?kind=` on `GET /timesheets/violations`.

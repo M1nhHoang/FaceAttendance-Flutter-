@@ -192,7 +192,9 @@ class _EmployeeListPageState extends State<EmployeeListPage> {
     // here would silently reorder the roster HR is used to reading.
     final grouped = <String, List<Employee>>{};
     for (final employee in visible) {
-      grouped.putIfAbsent(employee.team ?? 'Chưa phân nhóm', () => []).add(employee);
+      grouped
+          .putIfAbsent(employee.team ?? 'Chưa phân nhóm', () => [])
+          .add(employee);
     }
 
     return AzPage(
@@ -228,7 +230,8 @@ class _EmployeeListPageState extends State<EmployeeListPage> {
                         )
                       : _roster(grouped, isTablet),
                 ),
-                if (!_isLoading && _total > _pageSize) _pager(visible, isTablet),
+                if (!_isLoading && _total > _pageSize)
+                  _pager(visible, isTablet),
               ],
             ),
     );
@@ -450,10 +453,11 @@ class _EmployeeListPageState extends State<EmployeeListPage> {
                       overflow: TextOverflow.ellipsis,
                       style: AppText.scaled(AppText.bodyStrong, isTablet)
                           .copyWith(
-                        decoration:
-                            inactive ? TextDecoration.lineThrough : null,
-                        color: inactive ? AppColors.inkDisabled : null,
-                      ),
+                            decoration: inactive
+                                ? TextDecoration.lineThrough
+                                : null,
+                            color: inactive ? AppColors.inkDisabled : null,
+                          ),
                     ),
                     const SizedBox(height: 2),
                     Text(

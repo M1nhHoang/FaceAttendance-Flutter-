@@ -46,40 +46,40 @@ class Employee {
   });
 
   factory Employee.fromJson(Map<String, dynamic> json) => Employee(
-        id: asInt(json['id']),
-        employeeCode: asString(json['employee_code']),
-        fullName: asString(json['full_name']),
-        loginName: asStringOrNull(json['login_name']),
-        role: json['role'] == null ? null : Role.parse(json['role']),
-        status: json['status'] == null
-            ? null
-            : EmployeeStatus.parse(json['status']),
-        email: asStringOrNull(json['email']),
-        phone: asStringOrNull(json['phone']),
-        position: asStringOrNull(json['position']),
-        team: asStringOrNull(json['team']),
-        groupId: asIntOrNull(json['group_id']),
-        faceEnrolled: json['face_enrolled'] == null
-            ? null
-            : asBool(json['face_enrolled']),
-      );
+    id: asInt(json['id']),
+    employeeCode: asString(json['employee_code']),
+    fullName: asString(json['full_name']),
+    loginName: asStringOrNull(json['login_name']),
+    role: json['role'] == null ? null : Role.parse(json['role']),
+    status: json['status'] == null
+        ? null
+        : EmployeeStatus.parse(json['status']),
+    email: asStringOrNull(json['email']),
+    phone: asStringOrNull(json['phone']),
+    position: asStringOrNull(json['position']),
+    team: asStringOrNull(json['team']),
+    groupId: asIntOrNull(json['group_id']),
+    faceEnrolled: json['face_enrolled'] == null
+        ? null
+        : asBool(json['face_enrolled']),
+  );
 
   /// Stored in [Session] so a restart does not force a sign-in. Only the fields
   /// `/login` returns are kept -- this is not a wire format the server reads.
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'employee_code': employeeCode,
-        'full_name': fullName,
-        'login_name': loginName,
-        'role': role?.wire,
-        'status': status?.wire,
-        'email': email,
-        'phone': phone,
-        'position': position,
-        'team': team,
-        'group_id': groupId,
-        'face_enrolled': faceEnrolled,
-      };
+    'id': id,
+    'employee_code': employeeCode,
+    'full_name': fullName,
+    'login_name': loginName,
+    'role': role?.wire,
+    'status': status?.wire,
+    'email': email,
+    'phone': phone,
+    'position': position,
+    'team': team,
+    'group_id': groupId,
+    'face_enrolled': faceEnrolled,
+  };
 
   /// Whether the privileged fields were included for this caller.
   bool get isFullRecord => role != null && status != null;
@@ -93,19 +93,19 @@ class Employee {
   String get subtitle => [position, team].whereType<String>().join(' · ');
 
   Employee copyWith({bool? faceEnrolled}) => Employee(
-        id: id,
-        employeeCode: employeeCode,
-        fullName: fullName,
-        loginName: loginName,
-        role: role,
-        status: status,
-        email: email,
-        phone: phone,
-        position: position,
-        team: team,
-        groupId: groupId,
-        faceEnrolled: faceEnrolled ?? this.faceEnrolled,
-      );
+    id: id,
+    employeeCode: employeeCode,
+    fullName: fullName,
+    loginName: loginName,
+    role: role,
+    status: status,
+    email: email,
+    phone: phone,
+    position: position,
+    team: team,
+    groupId: groupId,
+    faceEnrolled: faceEnrolled ?? this.faceEnrolled,
+  );
 }
 
 /// What `POST /login` returns: the token, and who it belongs to.
@@ -116,9 +116,9 @@ class LoginResult {
   const LoginResult({required this.token, required this.employee});
 
   factory LoginResult.fromJson(Map<String, dynamic> json) => LoginResult(
-        token: asString(json['token']),
-        employee: Employee.fromJson(asObject(json['employee'])),
-      );
+    token: asString(json['token']),
+    employee: Employee.fromJson(asObject(json['employee'])),
+  );
 }
 
 /// What `POST /employees/<id>/face` reports.
@@ -141,12 +141,11 @@ class FaceEnrolment {
   });
 
   factory FaceEnrolment.fromJson(Map<String, dynamic> json) => FaceEnrolment(
-        employeeId: asInt(json['employee_id']),
-        variants: (json['variants'] as List?)
-                ?.map((v) => v.toString())
-                .toList() ??
-            const [],
-        maskedEnrolled: asBool(json['masked_enrolled']),
-        detScore: asDoubleOrNull(json['det_score']),
-      );
+    employeeId: asInt(json['employee_id']),
+    variants:
+        (json['variants'] as List?)?.map((v) => v.toString()).toList() ??
+        const [],
+    maskedEnrolled: asBool(json['masked_enrolled']),
+    detScore: asDoubleOrNull(json['det_score']),
+  );
 }

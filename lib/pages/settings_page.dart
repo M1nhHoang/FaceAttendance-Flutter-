@@ -146,11 +146,7 @@ class _SettingsPageState extends State<SettingsPage> {
       children: [
         Row(
           children: [
-            AzAvatar(
-              employeeId: me?.id,
-              name: me?.displayName ?? '',
-              size: 64,
-            ),
+            AzAvatar(employeeId: me?.id, name: me?.displayName ?? '', size: 64),
             const SizedBox(width: AppSpace.lg),
             Expanded(
               child: Column(
@@ -177,8 +173,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     runSpacing: AppSpace.xs,
                     children: [
                       AzChip(label: role.label, tone: AzTone.info),
-                      if (me != null)
-                        AzChip(label: 'Mã: ${me.employeeCode}'),
+                      if (me != null) AzChip(label: 'Mã: ${me.employeeCode}'),
                     ],
                   ),
                 ],
@@ -214,18 +209,17 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Future<void> _open(Widget page) => Navigator.of(context).push(
-    MaterialPageRoute<void>(builder: (_) => page),
-  );
+  Future<void> _open(Widget page) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
   /// Both of these confirm here rather than on the screen that did the work: a
   /// message shown while a route is closing itself is one the reader may never
   /// see. The profile edit also rebuilds this page, because the header above
   /// carries the name that was just changed.
   Future<void> _editProfile() async {
-    final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => const ProfileEditPage()),
-    );
+    final saved = await Navigator.of(
+      context,
+    ).push<bool>(MaterialPageRoute(builder: (_) => const ProfileEditPage()));
     if (!mounted) return;
     if (saved == true) {
       setState(() {});
@@ -234,20 +228,26 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _changePassword() async {
-    final changed = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => const MyPasswordPage()),
-    );
+    final changed = await Navigator.of(
+      context,
+    ).push<bool>(MaterialPageRoute(builder: (_) => const MyPasswordPage()));
     if (!mounted) return;
     if (changed == true) _say('Đã đổi mật khẩu');
   }
 
-  void _say(String message) => ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(message)));
+  void _say(String message) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(message)));
 
   Future<void> _confirmLogout() async {
     // Signing out on a shared handset is one tap from the tab bar, and it
     // discards nothing the server has -- but it does make the next person type
     // a password, so it asks first.
+    //
+    // It costs more than it used to. Signing out is now the one thing that
+    // withdraws "Ghi nhớ đăng nhập": it deletes the saved password and puts the
+    // app back to opening on this screen rather than straight into the shell.
+    // See `Api.auth.logout` for why a 401 does not do the same.
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(

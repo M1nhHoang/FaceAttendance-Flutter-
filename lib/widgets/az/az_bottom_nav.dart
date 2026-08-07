@@ -79,11 +79,7 @@ class AzBottomNav extends StatelessWidget {
 }
 
 class _Tab extends StatelessWidget {
-  const _Tab({
-    required this.item,
-    required this.selected,
-    required this.onTap,
-  });
+  const _Tab({required this.item, required this.selected, required this.onTap});
 
   final AzNavItem item;
   final bool selected;
@@ -105,7 +101,11 @@ class _Tab extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(selected ? item.activeIcon : item.icon, size: 24, color: color),
+              Icon(
+                selected ? item.activeIcon : item.icon,
+                size: 24,
+                color: color,
+              ),
               const SizedBox(height: 2),
               Text(
                 item.label,

@@ -1,0 +1,110 @@
+# Builds and ships the iOS app without anyone owning a capable Mac.
+#
+# The company's only Mac is a 2017 MacBook Pro, which stops at macOS Ventura and
+# so at Xcode 15.2. App Store Connect has refused anything below Xcode 26 since
+# 2026-04-28, so that machine cannot upload a build and never could -- it was
+# already excluded by the Xcode 16 requirement a year before this app first
+# shipped. The developer who released 1.0.2 built it on their own machine, which
+# left with them. This file is what replaces it.
+#
+# Everything Xcode's UI used to do by hand is either committed to the repo
+# (GoogleService-Info.plist is in the Runner target's Resources phase) or done
+# here by the Codemagic CLI. No step in this pipeline needs a local Mac.
+
+workflows:
+  ios-release:
+    name: iOS release to App Store Connect
+    # M2 is what the free tier grants. A full build is 20-30 minutes, mostly
+    # CocoaPods pulling Firebase and ML Kit, against 500 free minutes a month.
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+
+    # No `triggering:` block on purpose. Builds start from the Codemagic UI, so
+    # an ordinary push does not spend build minutes, and a release is always a
+    # deliberate act.
+
+    environment:
+      # Pinned rather than `latest`, so a build six months from now produces what
+      # this one did. Xcode 26.3 is the last release that also runs on macOS
+      # Sequoia, which keeps this reproducible on a local Mac if the company ever
+      # buys one. If Codemagic retires it, the failure names the versions it does
+      # have; move to the lowest one that is still 26.x or above.
+      xcode: 26.3
+      flutter: 3.44.8
+      cocoapods: default
+
+      # Hands signing to Codemagic: it calls Apple with the API key below, and
+      # creates or fetches the distribution certificate and provisioning profile
+      # on its own machine. This is the part that would otherwise require Xcode
+      # on a Mac, and the reason none is needed.
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: ai.azvision.attendance
+
+      # Must match the integration name set in the Codemagic UI exactly, under
+      # Teams / Integrations / Apple Developer Portal. Renaming it there without
+      # renaming it here fails the build at the signing step.
+      integrations:
+        app_store_connect: AZVision App Store Connect
+
+      vars:
+        # Numeric App Store id for ai.azvision.attendance. Note this is not the
+        # bundle identifier, and note that the iOS bundle id is not the Android
+        # one -- Android is ai.azvision.faceattendance, one word longer.
+        APP_STORE_APPLE_ID: 6759900650
+
+    scripts:
+      - name: Flutter packages
+        script: flutter pub get
+
+      - name: CocoaPods
+        # `find` rather than `cd ios` so the step keeps working if a second
+        # Podfile ever appears (macos/, a plugin example).
+        script: find . -name "Podfile" -execdir pod install \;
+
+      - name: Apply signing profiles to the Xcode project
+        # Writes the fetched profile and team into the project, and leaves an
+        # export_options.plist for the build below. Without this the archive is
+        # unsigned and the upload is rejected.
+        script: xcode-project use-profiles
+
+      - name: Build IPA
+        # The version comes from pubspec.yaml (currently 1.0.3+13). It is not
+        # auto-incremented here deliberately: the number has to clear what
+        # TestFlight already holds -- 1.0.2 reached build 12 -- and a silent
+        # bump would make it impossible to say which source produced a build.
+        # Bump pubspec.yaml by hand for each upload.
+        script: |
+          flutter build ipa --release \
+            --export-options-plist=/Users/builder/export_options.plist
+
+    artifacts:
+      - build/ios/ipa/*.ipa
+      # Keep these. When a build fails, the xcodebuild log is the only place the
+      # real reason appears; the console output usually just says the archive
+      # step exited non-zero.
+      - /tmp/xcodebuild_logs/*.log
+      - flutter_drive.log
+
+    publishing:
+      app_store_connect:
+        auth: integration
+
+        # Goes to TestFlight, not to review. That is the substitute for plugging
+        # an iPhone into Xcode: install from TestFlight and check the app opens,
+        # signs in, and recognises a face before anything is submitted.
+        submit_to_testflight: true
+
+        # Submission to App Review stays manual, in App Store Connect. The
+        # release notes, the reviewer's demo account and the screenshots all have
+        # to be filled in by a human anyway, and an automatic submission would
+        # send a build to Apple before anyone had installed it.
+        submit_to_app_store: false
+
+      email:
+        # TODO: replace with the address that should hear about builds.
+        recipients:
+          - thangnd.pnv@gmail.com
+        notify:
+          success: true
+          failure: true

@@ -364,10 +364,7 @@ class _CheckinPageState extends State<CheckinPage> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            'Thời gian',
-            style: AppText.scaled(AppText.label, isTablet),
-          ),
+          Text('Thời gian', style: AppText.scaled(AppText.label, isTablet)),
           const SizedBox(height: AppSpace.xs),
           // The only live region on the screen: a tick repaints the clock and
           // the date, and reaches neither the avatar, nor the presence bar, nor
@@ -596,10 +593,7 @@ class _CheckinPageState extends State<CheckinPage> {
                       color: AppColors.inkDisabled,
                     ),
                   const SizedBox(width: AppSpace.sm),
-                  Text(
-                    _timeOnly(check.loggedAt),
-                    style: AppText.figureSm,
-                  ),
+                  Text(_timeOnly(check.loggedAt), style: AppText.figureSm),
                   const SizedBox(width: AppSpace.sm),
                   // The only elastic thing in the row: a narrow handset cannot
                   // fit 'Máy chấm công' at full size beside a time and a label.

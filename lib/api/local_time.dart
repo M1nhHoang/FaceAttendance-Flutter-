@@ -62,6 +62,32 @@ class LocalTime {
   static String formatMonth(DateTime month) =>
       '${_pad4(month.year)}-${_pad2(month.month)}';
 
+  /// The weekday as Vietnamese names it: `Thứ 2`..`Thứ 7`, and `Chủ Nhật`.
+  ///
+  /// Written out here rather than taken from `intl`. `DateFormat('EEE')` with no
+  /// locale renders `Fri`, which is the bug this replaces; passing `vi_VN`
+  /// renders `Thứ Sáu` in words, and the numeral is what this app was asked for.
+  /// It also removes the initialisation trap -- `intl` needs
+  /// `initializeDateFormatting` to have completed before a Vietnamese pattern
+  /// works, so a screen that formats a date before that future resolves silently
+  /// falls back to English.
+  ///
+  /// Sunday is not `Thứ 1`. Vietnamese counts Monday as the second day of the
+  /// week and names the first one outright.
+  static String weekdayVi(DateTime day) => switch (day.weekday) {
+    DateTime.monday => 'Thứ 2',
+    DateTime.tuesday => 'Thứ 3',
+    DateTime.wednesday => 'Thứ 4',
+    DateTime.thursday => 'Thứ 5',
+    DateTime.friday => 'Thứ 6',
+    DateTime.saturday => 'Thứ 7',
+    _ => 'Chủ Nhật',
+  };
+
+  /// `Thứ 6 07/08/2026` -- the weekday above in front of the date as read here.
+  static String formatDayVi(DateTime day) =>
+      '${weekdayVi(day)} ${_pad2(day.day)}/${_pad2(day.month)}/${_pad4(day.year)}';
+
   static String _pad2(int value) => value.toString().padLeft(2, '0');
   static String _pad4(int value) => value.toString().padLeft(4, '0');
 }
@@ -98,7 +124,8 @@ class ClockTime implements Comparable<ClockTime> {
       '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
 
   /// This time on a given day, as a local wall-clock [DateTime].
-  DateTime on(DateTime day) => DateTime(day.year, day.month, day.day, hour, minute);
+  DateTime on(DateTime day) =>
+      DateTime(day.year, day.month, day.day, hour, minute);
 
   @override
   int compareTo(ClockTime other) =>

@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Flutter Application 1</string>
+	<string>Face Attendance</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>flutter_application_1</string>
+	<string>Face Attendance</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -28,6 +28,69 @@
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
+
+	<!--
+	  Permission prompts. iOS kills the app on the spot when it touches a
+	  protected API without the matching string here, so a missing key reads as
+	  "the app crashes when you press check-in", not as a configuration error.
+	  App Review also rejects a build whose text does not say what the data is
+	  used for. The wording is Vietnamese because the people reading it are the
+	  employees checking in, not the reviewer.
+
+	  No microphone key on purpose: both CameraControllers are constructed with
+	  enableAudio: false, so the app never opens an audio session. Adding the key
+	  would ask for a permission that is never used.
+	-->
+	<key>NSCameraUsageDescription</key>
+	<string>Ứng dụng dùng camera trước để nhận diện khuôn mặt khi bạn chấm công vào và ra, và để đăng ký khuôn mặt lần đầu.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Ứng dụng ghi lại vị trí tại thời điểm chấm công để xác nhận bạn có mặt tại nơi làm việc.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Cho phép chọn ảnh từ thư viện để làm ảnh đại diện nhân viên.</string>
+
+	<!--
+	  Cleartext HTTP to the production VPS, which answers on a bare IP with no
+	  certificate. ATS blocks that by default, and NSExceptionDomains cannot
+	  scope an exception to an IP literal, so the exception has to be global.
+
+	  What it costs: an employee's password, session token and face images
+	  travel in plaintext, readable on any network the handset joins - the same
+	  hole android/app/src/main/res/xml/network_security_config.xml documents.
+
+	  This is a workaround for a missing certificate, not a decision. Put the
+	  server behind TLS, point AppConfig at https:// and delete this block.
+	-->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+
+	<!--
+	  No UIBackgroundModes / remote-notification, and no Push Notifications
+	  entitlement, in this release.
+
+	  Not an oversight. iOS push cannot work at all until an APNs key is uploaded
+	  to Firebase, and nobody at the company can reach that project's console --
+	  see the ownership note in ios/README.md. Declaring a background mode the app
+	  is incapable of using invites a review question with no good answer, and
+	  guideline 2.5.4 is explicit that a declared mode has to be used.
+
+	  Restoring it is a three-line change plus the Push Notifications capability
+	  on the App ID, and it has to be a new build in any case: the entitlement is
+	  baked in at signing time, so no amount of fixing the Firebase side reaches
+	  an app already shipped without it. The Dart side is already wired for that
+	  day -- see FCMService.initFCM.
+	-->
+
+	<!--
+	  Answers the export-compliance question at upload time instead of raising it
+	  on every build. True only while the app confines itself to the platform's
+	  own TLS - revisit if any custom cryptography is added.
+	-->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

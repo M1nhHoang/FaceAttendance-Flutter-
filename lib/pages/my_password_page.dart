@@ -141,11 +141,7 @@ class _MyPasswordPageState extends State<MyPasswordPage> {
             AzBanner(message: _errorText!),
           ],
           const SizedBox(height: AppSpace.section),
-          AzButton(
-            label: 'Cập nhật',
-            busy: _isLoading,
-            onPressed: _submit,
-          ),
+          AzButton(label: 'Cập nhật', busy: _isLoading, onPressed: _submit),
         ],
       ),
     );

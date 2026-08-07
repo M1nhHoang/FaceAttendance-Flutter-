@@ -3,7 +3,14 @@ description: A new Flutter project.
 
 publish_to: 'none'
 
-version: 1.0.0+2
+# Must clear what each store already has. TestFlight shows 1.0.2 reached build 12,
+# and the numbering there runs continuously across 1.0.0/1.0.1/1.0.2 rather than
+# restarting per version, so the next one is 13.
+#
+# iOS reads this file; Android does not. `android/local.properties` carries
+# `flutter.versionCode` separately and wins over pubspec -- keep the two equal, and
+# check Play Console's live versionCode before shipping the Android side.
+version: 1.0.3+13
 
 environment:
   sdk: ^3.8.1
@@ -32,6 +39,7 @@ dependencies:
   firebase_messaging: ^16.0.4
   flutter_local_notifications: ^19.5.0
   shared_preferences: ^2.2.2
+  flutter_secure_storage: ^10.3.1
   
 dev_dependencies:
   flutter_test:

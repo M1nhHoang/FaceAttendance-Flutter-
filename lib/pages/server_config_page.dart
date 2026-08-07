@@ -65,9 +65,9 @@ class _ServerConfigPageState extends State<ServerConfigPage> {
   /// The address the two fields currently describe. Not what the app is using --
   /// that only changes on save.
   String get _typedUrl => ServerConfig.compose(
-        host: _hostController.text,
-        port: _portController.text,
-      );
+    host: _hostController.text,
+    port: _portController.text,
+  );
 
   /// Returns the message to show, or null when the fields are usable.
   String? _validate() {
@@ -77,7 +77,9 @@ class _ServerConfigPageState extends State<ServerConfigPage> {
     if (port.isEmpty) return 'Chưa nhập cổng';
     final number = int.tryParse(port);
     if (number == null) return 'Cổng phải là một số';
-    if (number < 1 || number > 65535) return 'Cổng phải nằm trong khoảng 1–65535';
+    if (number < 1 || number > 65535) {
+      return 'Cổng phải nằm trong khoảng 1–65535';
+    }
     // Uri is the thing that will actually have to parse this on every request, so
     // it is the thing that decides whether the address is usable.
     final uri = Uri.tryParse(_typedUrl);
@@ -130,17 +132,20 @@ class _ServerConfigPageState extends State<ServerConfigPage> {
 
         if (body == null) {
           result = _ProbeResult.unrecognised;
-          detail = 'Địa chỉ có phản hồi nhưng không phải máy chủ FaceAttendance.';
+          detail =
+              'Địa chỉ có phản hồi nhưng không phải máy chủ FaceAttendance.';
         } else if (body['schema'] == 'v2') {
           result = _ProbeResult.compatible;
           detail = 'FaceAttendance schema v2 · API ${body['api'] ?? '/api/v1'}';
         } else if (body['version'] != null || body['api_base'] != null) {
           result = _ProbeResult.wrongVersion;
-          detail = 'Máy chủ này là bản cũ (v${body['version'] ?? '1'}). '
+          detail =
+              'Máy chủ này là bản cũ (v${body['version'] ?? '1'}). '
               'Ứng dụng chỉ làm việc được với schema v2.';
         } else {
           result = _ProbeResult.unrecognised;
-          detail = 'Địa chỉ có phản hồi nhưng không nhận ra là máy chủ FaceAttendance.';
+          detail =
+              'Địa chỉ có phản hồi nhưng không nhận ra là máy chủ FaceAttendance.';
         }
       }
     } catch (e) {
@@ -175,9 +180,9 @@ class _ServerConfigPageState extends State<ServerConfigPage> {
 
     if (!mounted) return;
     setState(() => _saving = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Đã lưu máy chủ: $_typedUrl')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Đã lưu máy chủ: $_typedUrl')));
     Navigator.of(context).pop();
   }
 
@@ -193,7 +198,9 @@ class _ServerConfigPageState extends State<ServerConfigPage> {
       _probeDetail = null;
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Đã khôi phục mặc định: ${AppConfig.defaultServerUrl}')),
+      SnackBar(
+        content: Text('Đã khôi phục mặc định: ${AppConfig.defaultServerUrl}'),
+      ),
     );
   }
 
@@ -265,9 +272,9 @@ class _ServerConfigPageState extends State<ServerConfigPage> {
           Text(
             ServerConfig.instance.isOverridden
                 ? 'Máy này đang dùng địa chỉ tự đặt. Mặc định của bản cài đặt là '
-                    '${AppConfig.defaultServerUrl}.'
+                      '${AppConfig.defaultServerUrl}.'
                 : 'Máy này đang dùng địa chỉ mặc định của bản cài đặt: '
-                    '${AppConfig.defaultServerUrl}.',
+                      '${AppConfig.defaultServerUrl}.',
             textAlign: TextAlign.center,
             style: AppText.scaled(AppText.meta, isTablet),
           ),
@@ -309,11 +316,11 @@ class _ServerConfigPageState extends State<ServerConfigPage> {
   }
 
   AzBannerTone get _probeTone => switch (_probe!) {
-        _ProbeResult.compatible => AzBannerTone.info,
-        _ProbeResult.wrongVersion => AzBannerTone.warning,
-        _ProbeResult.unrecognised => AzBannerTone.warning,
-        _ProbeResult.unreachable => AzBannerTone.danger,
-      };
+    _ProbeResult.compatible => AzBannerTone.info,
+    _ProbeResult.wrongVersion => AzBannerTone.warning,
+    _ProbeResult.unrecognised => AzBannerTone.warning,
+    _ProbeResult.unreachable => AzBannerTone.danger,
+  };
 
   /// The only place anyone is told what this screen is for, and who is meant to
   /// be holding the device while they use it.

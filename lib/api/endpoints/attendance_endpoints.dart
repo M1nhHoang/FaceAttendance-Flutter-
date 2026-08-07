@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'dart:ui' show Size;
 
 import '../api_client.dart';
+import '../api_exception.dart';
 import '../employee_scope.dart';
 import '../local_time.dart';
 import '../models/attendance.dart';
@@ -24,6 +25,57 @@ class AttendanceEndpoints {
   /// Coordinates are sent only as a pair. The database requires both or neither,
   /// and a half pair used to violate that constraint and fail the whole frame,
   /// losing everybody in it.
+  /// Whether this unit's station credentials actually work, in Vietnamese, or
+  /// null when they do.
+  ///
+  /// Provisioning used to write whatever was typed straight to the device and
+  /// go directly to the kiosk screen. A wrong shared key is indistinguishable
+  /// from a right one until somebody stands in front of the camera, and then the
+  /// server answers 401 and the app throws them out -- which is how a tablet ran
+  /// for a quarter of an hour looking perfectly normal and checking nobody in.
+  ///
+  /// `GET /checks/station/face/<id>` is the probe because `require_station` runs
+  /// before its handler, so a bad key stops at 401 and an unregistered or
+  /// disabled unit at 403 without the handler being reached at all.
+  ///
+  /// The catch is that 403 is ALSO what the handler answers. Verified against
+  /// the live server: correct key + registered device + employee 0 returns
+  /// `403 insufficient privileges`, because the route only serves the portrait
+  /// of somebody this unit checked in within the last few minutes and employee 0
+  /// never was. Reading every 403 as a device fault -- which the first version of
+  /// this did -- rejects perfectly good credentials and makes it impossible to
+  /// provision any kiosk at all.
+  ///
+  /// So the two are told apart by message, and the ambiguous case fails OPEN.
+  /// `resolve_station` says `unknown device 'X'`, `device 'X' is disabled` and
+  /// so on; the handler says `insufficient privileges`. Anything that does not
+  /// name a device is treated as having got PAST the station gate, because the
+  /// cost of the two mistakes is not symmetric: letting a bad device code
+  /// through leaves the kiosk showing the device fault it already knows how to
+  /// display, while a false rejection locks provisioning permanently.
+  ///
+  /// Matched on the raw English, which the server writes; the Vietnamese here is
+  /// what the installer reads.
+  Future<String?> stationCredentialProblem() async {
+    try {
+      await _client.get('/checks/station/face/0', station: true);
+      return null;
+    } on ApiException catch (error) {
+      // A 401 comes from one line in `require_station` and means one thing.
+      if (error.statusCode == 401) return 'Khoá máy chấm công không đúng';
+      if (error.statusCode == 503) {
+        return 'Máy chủ chưa bật chế độ chấm công tại quầy';
+      }
+      if (error.statusCode == 403 &&
+          error.rawMessage.toLowerCase().contains('device')) {
+        return 'Mã thiết bị chưa được đăng ký hoặc đã bị khoá';
+      }
+      // Anything else -- including the handler's own 403, and a network failure,
+      // which is no verdict on the credentials at all.
+      return null;
+    }
+  }
+
   Future<StationCheckResult> stationCheck({
     String? filePath,
     List<int>? bytes,
@@ -89,14 +141,17 @@ class AttendanceEndpoints {
     required DateTime loggedAt,
     String? note,
   }) async {
-    final envelope = await _client.post('/checks/manual', body: {
-      'employee_id': employeeId,
-      // Wall-clock, no zone. An aware value would be shifted by PostgreSQL while
-      // the business day was derived from the unshifted fields, so the stored
-      // instant and the day it is filed under would disagree.
-      'logged_at': LocalTime.format(loggedAt),
-      if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
-    });
+    final envelope = await _client.post(
+      '/checks/manual',
+      body: {
+        'employee_id': employeeId,
+        // Wall-clock, no zone. An aware value would be shifted by PostgreSQL while
+        // the business day was derived from the unshifted fields, so the stored
+        // instant and the day it is filed under would disagree.
+        'logged_at': LocalTime.format(loggedAt),
+        if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+      },
+    );
     return CheckOutcome.fromJson(envelope.object);
   }
 
@@ -114,10 +169,13 @@ class AttendanceEndpoints {
     EmployeeScope scope = EmployeeScope.me,
     DateTime? workDate,
   }) async {
-    final envelope = await _client.get('/checks', query: {
-      'employee_id': scope.queryValue,
-      if (workDate != null) 'work_date': LocalTime.formatDate(workDate),
-    });
+    final envelope = await _client.get(
+      '/checks',
+      query: {
+        'employee_id': scope.queryValue,
+        if (workDate != null) 'work_date': LocalTime.formatDate(workDate),
+      },
+    );
     return DaySummary.fromJson(envelope.object);
   }
 
@@ -130,6 +188,15 @@ class AttendanceEndpoints {
 
   /// The same image for a widget. Send [ApiClient.imageHeaders] with it.
   Uri checkPhotoUrl(int logId) => _client.imageUrl('/checks/$logId/photo');
+
+  /// The whole scene the face was cut out of. 404 when only the crop was kept.
+  ///
+  /// Its own route rather than a flag on the one above: checks recorded before
+  /// 2026-08-07 have the face and no frame, and a parameter that quietly fell
+  /// back to the crop would show a reviewer a close-up while letting them
+  /// believe they were looking at the room. Gate the call on
+  /// [AttendanceCheck.hasFrame].
+  Uri checkFrameUrl(int logId) => _client.imageUrl('/checks/$logId/frame');
 
   /// The enrolled portrait of somebody this kiosk has just clocked in.
   ///

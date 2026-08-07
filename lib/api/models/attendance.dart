@@ -4,6 +4,7 @@
 import 'dart:ui' show Rect, Size;
 
 import '../local_time.dart';
+import '../vi_messages.dart';
 import 'enums.dart';
 import 'json_read.dart';
 
@@ -28,6 +29,15 @@ class TimeCheck {
   /// downloaded several megabytes of JPEG the screen never displayed.
   final bool hasPhoto;
 
+  /// Whether the WHOLE frame was kept, not just the face cut out of it.
+  ///
+  /// Its own flag rather than an assumption from [hasPhoto], because the two
+  /// diverge on every check recorded before 2026-08-07: those have the crop and
+  /// nothing to rebuild the scene from. Offering "xem toàn cảnh" on a row that
+  /// can only answer with a close-up would be telling a reviewer they had seen
+  /// the room when they had not.
+  final bool hasFrame;
+
   final double? latitude;
   final double? longitude;
 
@@ -39,21 +49,23 @@ class TimeCheck {
     this.matchScore,
     this.livenessScore,
     this.hasPhoto = false,
+    this.hasFrame = false,
     this.latitude,
     this.longitude,
   });
 
   factory TimeCheck.fromJson(Map<String, dynamic> json) => TimeCheck(
-        id: asInt(json['id']),
-        loggedAt: LocalTime.parse(json['logged_at']) ?? DateTime(0),
-        source: CheckSource.parse(json['source']),
-        deviceId: asIntOrNull(json['device_id']),
-        matchScore: asDoubleOrNull(json['match_score']),
-        livenessScore: asDoubleOrNull(json['liveness_score']),
-        hasPhoto: asBool(json['has_photo']),
-        latitude: asDoubleOrNull(json['latitude']),
-        longitude: asDoubleOrNull(json['longitude']),
-      );
+    id: asInt(json['id']),
+    loggedAt: LocalTime.parse(json['logged_at']) ?? DateTime(0),
+    source: CheckSource.parse(json['source']),
+    deviceId: asIntOrNull(json['device_id']),
+    matchScore: asDoubleOrNull(json['match_score']),
+    livenessScore: asDoubleOrNull(json['liveness_score']),
+    hasPhoto: asBool(json['has_photo']),
+    hasFrame: asBool(json['has_frame']),
+    latitude: asDoubleOrNull(json['latitude']),
+    longitude: asDoubleOrNull(json['longitude']),
+  );
 
   bool get hasCoordinates => latitude != null && longitude != null;
 }
@@ -102,17 +114,17 @@ class DaySummary {
   });
 
   factory DaySummary.fromJson(Map<String, dynamic> json) => DaySummary(
-        workDate: LocalTime.parse(json['work_date']) ?? DateTime.now(),
-        status: PresenceStatus.parse(json['status']),
-        firstCheck: LocalTime.parse(json['first_check']),
-        lastCheck: LocalTime.parse(json['last_check']),
-        checkCount: asInt(json['check_count']),
-        minutesSoFar: asInt(json['minutes_so_far']),
-        checks: asObjectList(json['checks']).map(TimeCheck.fromJson).toList(),
-        expectedStart: ClockTime.tryParse(json['expected_start']),
-        expectedEnd: ClockTime.tryParse(json['expected_end']),
-        minWorkedMinutes: asIntOrNull(json['min_worked_minutes']),
-      );
+    workDate: LocalTime.parse(json['work_date']) ?? DateTime.now(),
+    status: PresenceStatus.parse(json['status']),
+    firstCheck: LocalTime.parse(json['first_check']),
+    lastCheck: LocalTime.parse(json['last_check']),
+    checkCount: asInt(json['check_count']),
+    minutesSoFar: asInt(json['minutes_so_far']),
+    checks: asObjectList(json['checks']).map(TimeCheck.fromJson).toList(),
+    expectedStart: ClockTime.tryParse(json['expected_start']),
+    expectedEnd: ClockTime.tryParse(json['expected_end']),
+    minWorkedMinutes: asIntOrNull(json['min_worked_minutes']),
+  );
 
   bool get hasChecks => checkCount > 0;
 
@@ -129,8 +141,7 @@ class DaySummary {
     final start = expectedStart;
     final arrival = firstCheck;
     if (start == null || arrival == null) return null;
-    final difference =
-        arrival.difference(start.on(arrival)).inMinutes;
+    final difference = arrival.difference(start.on(arrival)).inMinutes;
     return difference > 0 ? difference : 0;
   }
 }
@@ -169,15 +180,22 @@ class CheckOutcome {
   });
 
   factory CheckOutcome.fromJson(Map<String, dynamic> json) => CheckOutcome(
-        recorded: asBool(json['recorded']),
-        reason: asStringOrNull(json['reason']),
-        logId: asIntOrNull(json['log_id']),
-        workDate: LocalTime.parse(json['work_date']),
-        loggedAt: LocalTime.parse(json['logged_at']),
-        confidence: asDoubleOrNull(json['confidence']),
-        distance: asDoubleOrNull(json['distance']),
-        reclosed: LocalTime.parse(json['reclosed']),
-      );
+    recorded: asBool(json['recorded']),
+    // Translated on the way in, because every screen that has a reason to show
+    // shows it verbatim. The server writes "a check was already recorded within
+    // 60 seconds", which is what an employee saw, in English, one second after
+    // being told "Hoàn thành".
+    reason: switch (asStringOrNull(json['reason'])) {
+      final raw? => viMessage(raw),
+      null => null,
+    },
+    logId: asIntOrNull(json['log_id']),
+    workDate: LocalTime.parse(json['work_date']),
+    loggedAt: LocalTime.parse(json['logged_at']),
+    confidence: asDoubleOrNull(json['confidence']),
+    distance: asDoubleOrNull(json['distance']),
+    reclosed: LocalTime.parse(json['reclosed']),
+  );
 
   /// The check was refused as a duplicate rather than accepted.
   bool get isDuplicate => !recorded;
@@ -257,8 +275,7 @@ class StationFace {
   bool get isStranger => !recognised && ignored == null && error == null;
 
   /// Position and team on one line, the same shape the roster uses.
-  String get subtitle =>
-      [position, team].whereType<String>().join(' · ');
+  String get subtitle => [position, team].whereType<String>().join(' · ');
 
   /// [bbox] as a rectangle, or null when the server sent no usable box. Guarded
   /// on all four values because a partial list would place a crop at (0,0).

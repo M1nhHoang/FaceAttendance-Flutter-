@@ -12,11 +12,7 @@ import '../../theme/app_colors.dart';
 /// instead, because a frosted panel over a photograph is the point and a
 /// frosted panel over a white page is just grey.
 class AzBackground extends StatelessWidget {
-  const AzBackground({
-    super.key,
-    required this.child,
-    this.dim = 0,
-  });
+  const AzBackground({super.key, required this.child, this.dim = 0});
 
   final Widget child;
 
@@ -58,8 +54,7 @@ class AzBackground extends StatelessWidget {
               child: const SizedBox.expand(),
             ),
           ),
-          if (dim > 0)
-            ColoredBox(color: Colors.black.withValues(alpha: dim)),
+          if (dim > 0) ColoredBox(color: Colors.black.withValues(alpha: dim)),
           child,
         ],
       ),

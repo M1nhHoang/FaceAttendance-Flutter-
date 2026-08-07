@@ -30,12 +30,15 @@ class TimesheetEndpoints {
     int limit = 500,
     int offset = 0,
   }) async {
-    final envelope = await _client.get('/timesheets', query: {
-      'employee_id': scope.queryValue,
-      ..._rangeQuery(month: month, from: from, to: to),
-      'limit': limit,
-      'offset': offset,
-    });
+    final envelope = await _client.get(
+      '/timesheets',
+      query: {
+        'employee_id': scope.queryValue,
+        ..._rangeQuery(month: month, from: from, to: to),
+        'limit': limit,
+        'offset': offset,
+      },
+    );
     return Paged.fromEnvelope(
       envelope.list.map(TimesheetDay.fromJson).toList(),
       envelope.meta,
@@ -56,11 +59,14 @@ class TimesheetEndpoints {
     DateTime? from,
     DateTime? to,
   }) async {
-    final envelope = await _client.get('/timesheets/violations', query: {
-      'employee_id': scope.queryValue,
-      if (kind != null) 'kind': kind.wire,
-      ..._rangeQuery(month: month, from: from, to: to),
-    });
+    final envelope = await _client.get(
+      '/timesheets/violations',
+      query: {
+        'employee_id': scope.queryValue,
+        if (kind != null) 'kind': kind.wire,
+        ..._rangeQuery(month: month, from: from, to: to),
+      },
+    );
     return envelope.list.map(TimesheetDay.fromJson).toList();
   }
 
@@ -73,10 +79,13 @@ class TimesheetEndpoints {
     EmployeeScope scope = EmployeeScope.me,
     DateTime? month,
   }) async {
-    final envelope = await _client.get('/timesheets/allowances', query: {
-      'employee_id': scope.queryValue,
-      if (month != null) 'month': LocalTime.formatMonth(month),
-    });
+    final envelope = await _client.get(
+      '/timesheets/allowances',
+      query: {
+        'employee_id': scope.queryValue,
+        if (month != null) 'month': LocalTime.formatMonth(month),
+      },
+    );
     return AllowanceUsage.fromJson(envelope.object);
   }
 
@@ -92,19 +101,18 @@ class TimesheetEndpoints {
     required int employeeId,
     required DateTime workDate,
     required String reason,
-  }) =>
-      _client.post(
-        '/timesheets/$employeeId/${LocalTime.formatDate(workDate)}/excuse',
-        body: {'reason': reason.trim()},
-      );
+  }) => _client.post(
+    '/timesheets/$employeeId/${LocalTime.formatDate(workDate)}/excuse',
+    body: {'reason': reason.trim()},
+  );
 
   /// Withdraw an excusal. HR or admin, and never your own day.
   Future<void> unexcuse({
     required int employeeId,
     required DateTime workDate,
-  }) =>
-      _client
-          .delete('/timesheets/$employeeId/${LocalTime.formatDate(workDate)}/excuse');
+  }) => _client.delete(
+    '/timesheets/$employeeId/${LocalTime.formatDate(workDate)}/excuse',
+  );
 
   /// Close one day by hand. HR or admin.
   ///
@@ -113,11 +121,17 @@ class TimesheetEndpoints {
   /// Defaults to yesterday, which is the day the scheduled job would have judged.
   ///
   /// Pass `isFinal: false` to produce a draft that `/timesheets` will not return.
-  Future<CloseDayResult> close({DateTime? workDate, bool isFinal = true}) async {
-    final envelope = await _client.post('/timesheets/close', body: {
-      if (workDate != null) 'work_date': LocalTime.formatDate(workDate),
-      'final': isFinal,
-    });
+  Future<CloseDayResult> close({
+    DateTime? workDate,
+    bool isFinal = true,
+  }) async {
+    final envelope = await _client.post(
+      '/timesheets/close',
+      body: {
+        if (workDate != null) 'work_date': LocalTime.formatDate(workDate),
+        'final': isFinal,
+      },
+    );
     return CloseDayResult.fromJson(envelope.object);
   }
 
@@ -128,10 +142,10 @@ class TimesheetEndpoints {
   /// fixed seven days, which left a corrected old day permanently marked as
   /// missing a check.
   Future<List<CloseDayResult>> catchUp({int days = 7}) async {
-    final envelope = await _client.post('/timesheets/close', body: {
-      'catch_up': true,
-      'days': days,
-    });
+    final envelope = await _client.post(
+      '/timesheets/close',
+      body: {'catch_up': true, 'days': days},
+    );
     return envelope.list.map(CloseDayResult.fromJson).toList();
   }
 

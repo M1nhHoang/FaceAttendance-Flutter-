@@ -35,14 +35,14 @@ class Device {
   });
 
   factory Device.fromJson(Map<String, dynamic> json) => Device(
-        id: asInt(json['id']),
-        deviceCode: asString(json['device_code']),
-        kind: DeviceKind.parse(json['kind']),
-        label: asStringOrNull(json['label']),
-        location: asStringOrNull(json['location']),
-        isActive: asBool(json['is_active'], fallback: true),
-        lastSeenAt: LocalTime.parse(json['last_seen_at']),
-      );
+    id: asInt(json['id']),
+    deviceCode: asString(json['device_code']),
+    kind: DeviceKind.parse(json['kind']),
+    label: asStringOrNull(json['label']),
+    location: asStringOrNull(json['location']),
+    isActive: asBool(json['is_active'], fallback: true),
+    lastSeenAt: LocalTime.parse(json['last_seen_at']),
+  );
 
   String get displayName => label ?? deviceCode;
 
@@ -61,9 +61,9 @@ class DeviceHealth {
   const DeviceHealth({required this.thresholdMinutes, required this.silent});
 
   factory DeviceHealth.fromJson(Map<String, dynamic> json) => DeviceHealth(
-        thresholdMinutes: asInt(json['threshold_minutes']),
-        silent: asObjectList(json['silent']).map(Device.fromJson).toList(),
-      );
+    thresholdMinutes: asInt(json['threshold_minutes']),
+    silent: asObjectList(json['silent']).map(Device.fromJson).toList(),
+  );
 
   bool get allReporting => silent.isEmpty;
 }
