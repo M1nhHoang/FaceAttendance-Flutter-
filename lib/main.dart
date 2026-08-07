@@ -53,10 +53,21 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp();
 
-  // Init FCM + local notifications
-  await FCMService.initFCM();
+  // Push is the only part of startup that depends on a third party, and it is
+  // the one part attendance can do without: check-in, the timesheet and every
+  // report go to our own server. So a failure here is logged and stepped over.
+  // Letting it propagate would abort main() before `runApp`, and the symptom of
+  // that is a black screen with no route to any of the screens that do work.
+  //
+  // iOS meets that failure on the ordinary path, not an exotic one -- see the
+  // note on `getToken` in `FCMService.initFCM`.
+  try {
+    await Firebase.initializeApp();
+    await FCMService.initFCM();
+  } catch (e, stackTrace) {
+    AppLogger.error('Push unavailable; continuing without it', e, stackTrace);
+  }
 
   // Restore the stored session and any kiosk credentials, and route back to the
   // login screen if a request is ever answered with 401. One place handles that,
@@ -145,11 +156,31 @@ class AppInitializer extends StatelessWidget {
 
 class FCMService {
   static Future<void> initFCM() async {
+    // iOS hands out nothing at all until the user has agreed, and Android 13+
+    // wants the same prompt. Asked before the token, because the APNs
+    // registration that produces the token only starts once permission is given.
+    await FirebaseMessaging.instance.requestPermission();
+
     // Token
     // Nullable, and a null one is not fatal: FCM is unavailable on an emulator
     // without Play Services, and attendance does not depend on it. v1 asserted
     // it with `token!` and took the whole app down at startup instead.
-    final String? token = await FirebaseMessaging.instance.getToken();
+    //
+    // iOS does not return null here, it throws `apns-token-not-set` -- so the
+    // failure has to be caught rather than null-checked. It is not an edge case:
+    // APNs hands the token over asynchronously some time after launch, so this
+    // raises on a project with no APNs key uploaded, on the simulator, and
+    // intermittently on a perfectly configured device that simply got here
+    // first. Catching it locally rather than at the call site is deliberate --
+    // `onTokenRefresh` below is what delivers the token once APNs does come
+    // through, and abandoning the rest of this method would make a momentary
+    // miss permanent for the whole session.
+    String? token;
+    try {
+      token = await FirebaseMessaging.instance.getToken();
+    } catch (e) {
+      AppLogger.fcm('getToken failed; waiting for onTokenRefresh instead: $e');
+    }
     // The next sign-in uploads this, and the server stores one push_tokens row
     // per device -- so signing in on a second handset no longer stops the first
     // from receiving anything, as it did when v1 kept a single column per user.
@@ -165,8 +196,21 @@ class FCMService {
     const AndroidInitializationSettings initializationSettingsAndroid =
         AndroidInitializationSettings('@mipmap/ic_launcher');
 
+    // Every permission flag is off: `requestPermission` above has already put
+    // the one system prompt in front of the user, and leaving these at their
+    // defaults asks a second time for the same thing.
+    const DarwinInitializationSettings initializationSettingsDarwin =
+        DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+        );
+
     const InitializationSettings initializationSettings =
-        InitializationSettings(android: initializationSettingsAndroid);
+        InitializationSettings(
+          android: initializationSettingsAndroid,
+          iOS: initializationSettingsDarwin,
+        );
 
     await flutterLocalNotificationsPlugin.initialize(
       initializationSettings,
@@ -193,8 +237,21 @@ class FCMService {
       await androidImplementation.createNotificationChannel(channel);
     }
 
+    // iOS suppresses a notification whenever the app is the frontmost thing on
+    // screen, unless it is told not to. Saying so here is what makes a message
+    // arriving mid-shift visible to someone already looking at the app.
+    await FirebaseMessaging.instance
+        .setForegroundNotificationPresentationOptions(
+          alert: true,
+          badge: true,
+          sound: true,
+        );
+
     // Foreground messages: Android does not raise a notification for these on
-    // its own, so they are re-posted through the local plugin.
+    // its own, so they are re-posted through the local plugin. The handler stays
+    // Android-only on purpose -- the `android != null` guard is what keeps it
+    // that way -- because on iOS the presentation options above have already
+    // done the job, and re-posting would draw the same notification twice.
     FirebaseMessaging.onMessage.listen((RemoteMessage message) {
       AppLogger.fcm("Nhận thông báo: ${message.notification?.title}");
 
