@@ -102,6 +102,9 @@ android {
 
 dependencies {
     implementation("org.jetbrains.kotlin:kotlin-stdlib:1.9.24")
+    // ML Kit 16.1.7 rebuilds its 64-bit face detector for 16 KB pages. The
+    // Flutter plugin still requests 16.1.6, which Play rejects at upload time.
+    implementation("com.google.mlkit:face-detection:16.1.7")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     implementation("org.apache.httpcomponents:httpclient:4.5.13")
     implementation("androidx.core:core-ktx:1.12.0")

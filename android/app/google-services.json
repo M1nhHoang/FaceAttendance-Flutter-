@@ -1,13 +1,13 @@
 {
   "project_info": {
-    "project_number": "41472570894",
-    "project_id": "faceattendance-9fe8d",
-    "storage_bucket": "faceattendance-9fe8d.firebasestorage.app"
+    "project_number": "220580536792",
+    "project_id": "attendance-dee0e",
+    "storage_bucket": "attendance-dee0e.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:41472570894:android:b825079e761322ca4b2e5f",
+        "mobilesdk_app_id": "1:220580536792:android:fac87882bb0c8630f412ad",
         "android_client_info": {
           "package_name": "ai.azvision.faceattendance"
         }
@@ -15,7 +15,7 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyB5OQUFlgEtHLZstSwBVav5sKnviXItseM"
+          "current_key": "AIzaSyBD4fjhSR6HyawZMRf18aOIzkp3QWz-y5c"
         }
       ],
       "services": {

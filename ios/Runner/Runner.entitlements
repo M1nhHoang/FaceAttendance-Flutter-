@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  The Push Notifications capability. Xcode writes this file when the
+	  capability is ticked in its UI; it is committed instead so that a build
+	  machine nobody owns produces the same entitlement as a local Xcode would.
+
+	  `development` is correct here even for a release. Xcode rewrites the value
+	  to `production` when exporting for the App Store, following the provisioning
+	  profile rather than this file - so hardcoding `production` would break
+	  running a debug build on a device without helping the release at all.
+
+	  Two things outside the repo have to agree with this, or signing fails with
+	  a profile that does not match the entitlements:
+	    - Push Notifications enabled on the App ID ai.azvision.attendance at
+	      developer.apple.com
+	    - a provisioning profile regenerated after that was turned on
+	-->
+	<key>aps-environment</key>
+	<string>development</string>
+</dict>
+</plist>
