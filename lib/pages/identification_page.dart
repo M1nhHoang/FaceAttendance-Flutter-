@@ -281,9 +281,8 @@ class _IdentificationPageState extends State<IdentificationPage>
     _lastDetectionTime = now;
 
     try {
-      final sensorOrientation =
-          cameraController!.description.sensorOrientation;
-      final inputImage = inputImageFromCamera(image, sensorOrientation);
+      final frameRotation = uprightRotation(cameraController!.description);
+      final inputImage = inputImageFromCamera(image, frameRotation);
       if (inputImage == null) return;
 
       final faces = await _faceDetector.processImage(inputImage);
@@ -327,7 +326,7 @@ class _IdentificationPageState extends State<IdentificationPage>
       if (_givenUp || _mismatchShown) return;
 
       _isSending = true;
-      await _sendCheck(image, sensorOrientation);
+      await _sendCheck(image, frameRotation);
     } catch (e, st) {
       if (kDebugMode) {
         print("Error in onCameraFrame: $e\n$st");

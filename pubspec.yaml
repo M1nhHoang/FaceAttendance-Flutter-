@@ -17,7 +17,13 @@ publish_to: 'none'
 # iOS reads this file; Android does not. `android/local.properties` holds
 # `flutter.versionCode` separately and wins over pubspec, so the two are kept equal
 # by hand - see ios/README.md step 7.
-version: 1.0.4+15
+#
+# 18, because 15 and 17 both reached App Store Connect and an uploaded build number
+# is spent whether or not it is ever released. 15 came back with ITMS-90683; 17 came
+# back with the identical warning, because it was built from `main` - which carries
+# neither the purpose string nor the camera rotation fix. The Android bundle built as
+# 15 is unaffected and still uploadable; every fix since is iOS-only.
+version: 1.0.4+18
 
 environment:
   sdk: ^3.8.1
