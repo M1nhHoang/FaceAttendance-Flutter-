@@ -187,10 +187,18 @@ Hai capability này phải để Xcode tự thêm, vì nó sinh file entitlement
 2. Tab **TestFlight** → xem cột **Build**, lấy số lớn nhất
 3. Phần sau dấu `+` trong `version:` của `pubspec.yaml` phải **lớn hơn** số đó
 
-Đã kiểm tra ngày 2026-08-07: bản **1.0.2 dùng đến build 12** (build 11 và 12, cả hai đã hết
-hạn TestFlight — bình thường, build TestFlight hết hạn sau 90 ngày). Số build chạy **liên
-tục xuyên suốt** 1.0.0 → 1.0.1 → 1.0.2 chứ không đếm lại từ đầu mỗi phiên bản, nên bản này
-là **13**. `pubspec.yaml` đã đặt sẵn `1.0.3+13`.
+Đã kiểm tra 2026-08-07: TestFlight cho thấy bản **1.0.2 dùng đến build 12** (build 11 và 12,
+cả hai đã hết hạn — bình thường, build TestFlight hết hạn sau 90 ngày). Số build chạy **liên
+tục xuyên suốt** 1.0.0 → 1.0.1 → 1.0.2 chứ không đếm lại từ đầu mỗi phiên bản.
+
+Nhưng **số build dùng chung với Play, và Play đã đi xa hơn**: bundle 13 từng được tải lên
+rồi xoá khỏi bản nháp, bundle 14 đã gửi duyệt ngày 07/08/2026. **Google tính cả bundle đã
+xoá là đã dùng**, nên 13 và 14 đều không dùng lại được nữa.
+
+Vì vậy `pubspec.yaml` đang là **`1.0.4+15`** — 15 là số đầu tiên còn trống ở cả hai bên. Tên
+phiên bản lên 1.0.4 chứ không phải 1.0.3, vì Android đã có một bản 1.0.3 đang chờ duyệt
+build bằng cấu hình Firebase cũ; đặt tên riêng để sau này còn phân biệt được bản nào nói
+chuyện với project nào.
 
 > **Android lấy version từ chỗ khác.** `android/app/build.gradle.kts` đọc
 > `flutter.versionCode` / `flutter.versionName` trong **`android/local.properties`**, và
