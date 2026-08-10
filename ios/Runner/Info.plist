@@ -30,6 +30,42 @@
 	<string>Main</string>
 
 	<!--
+	  UIScene adoption, required once the app is built against the iOS 26 SDK.
+	  Without it the camera preview misbehaves: the plugin drives itself off app
+	  lifecycle transitions, and under the compatibility path those arrive wrong or
+	  not at all, so the preview comes back from the background frozen.
+
+	  Not hand-written. `flutter_tools` carries uiscene_migration.dart, which adds
+	  exactly this block - including `FlutterSceneDelegate` rather than the
+	  `$(PRODUCT_MODULE_NAME).SceneDelegate` a brand-new project template uses,
+	  because an existing project gets no SceneDelegate.swift to subclass it. It is
+	  committed rather than left to the migration so that the repo says what the
+	  build does; otherwise every iOS build re-adds it and reports a dirty tree.
+	  The migration is a no-op once the key is present.
+	-->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneClassName</key>
+					<string>UIWindowScene</string>
+					<key>UISceneConfigurationName</key>
+					<string>flutter</string>
+					<key>UISceneDelegateClassName</key>
+					<string>FlutterSceneDelegate</string>
+					<key>UISceneStoryboardFile</key>
+					<string>Main</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+
+	<!--
 	  Permission prompts. iOS kills the app on the spot when it touches a
 	  protected API without the matching string here, so a missing key reads as
 	  "the app crashes when you press check-in", not as a configuration error.
@@ -44,6 +80,25 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Ứng dụng dùng camera trước để nhận diện khuôn mặt khi bạn chấm công vào và ra, và để đăng ký khuôn mặt lần đầu.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Ứng dụng ghi lại vị trí tại thời điểm chấm công để xác nhận bạn có mặt tại nơi làm việc.</string>
+	<!--
+	  Added in response to ITMS-90683 on build 15, which App Store Connect returned
+	  after the upload: "the Info.plist file for the Runner.app bundle should contain
+	  a NSLocationAlwaysAndWhenInUseUsageDescription key".
+
+	  The app only ever asks for when-in-use - `Permission.locationWhenInUse` and one
+	  `Geolocator.getCurrentPosition` at check-in - so the key looks redundant from
+	  the Dart side. It is not: Apple reads the compiled binary, and geolocator
+	  carries the always-authorization API whether or not anything calls it. The
+	  warning says as much, that a purpose string is required for APIs an external
+	  SDK merely references.
+
+	  Same wording as the when-in-use string on purpose: if that prompt is ever
+	  reached it should promise no more than the other one does. Safe to delete only
+	  if geolocator stops shipping the API - not merely because the app does not use
+	  it, which was already true when the warning arrived.
+	-->
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Ứng dụng ghi lại vị trí tại thời điểm chấm công để xác nhận bạn có mặt tại nơi làm việc.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Cho phép chọn ảnh từ thư viện để làm ảnh đại diện nhân viên.</string>
@@ -72,7 +127,7 @@
 
 	  Paired with `aps-environment` in Runner.entitlements: the background mode
 	  alone does nothing, because APNs will not register a build whose entitlement
-	  does not ask for it. Both, or neither -- and neither means the app can never
+	  does not ask for it. Both, or neither; and neither means the app can never
 	  be given push without a fresh build, since the entitlement is fixed at
 	  signing time.
 	-->

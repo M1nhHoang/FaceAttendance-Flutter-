@@ -117,7 +117,8 @@ class _AddUserPageState extends State<AddUserPage> {
   /// it. Going back to the camera for a fresh one reintroduces shutter lag --
   /// and a blink inside that lag is enrolled without anybody seeing it.
   CameraImage? _readyFrame;
-  int _sensorOrientation = 0;
+  /// From [uprightRotation], not the raw sensor value - see camera_input.dart.
+  int _frameRotation = 0;
 
   bool _isDetecting = false;
   bool _streaming = false;
@@ -149,7 +150,7 @@ class _AddUserPageState extends State<AddUserPage> {
         (c) => c.lensDirection == CameraLensDirection.front,
         orElse: () => cameras.first,
       );
-      _sensorOrientation = frontCamera.sensorOrientation;
+      _frameRotation = uprightRotation(frontCamera);
       final controller = CameraController(
         frontCamera,
         ResolutionPreset.medium,
@@ -254,12 +255,12 @@ class _AddUserPageState extends State<AddUserPage> {
     _isDetecting = true;
 
     try {
-      final input = inputImageFromCamera(image, _sensorOrientation);
+      final input = inputImageFromCamera(image, _frameRotation);
       if (input == null) return;
       final faces = await _detector.processImage(input);
       if (!mounted) return;
 
-      final rotated = _sensorOrientation == 90 || _sensorOrientation == 270;
+      final rotated = _frameRotation == 90 || _frameRotation == 270;
       final frameWidth = rotated
           ? image.height.toDouble()
           : image.width.toDouble();
@@ -404,7 +405,7 @@ class _AddUserPageState extends State<AddUserPage> {
 
     final jpeg = await encodePreviewFrame(
       frame,
-      rotation: _sensorOrientation,
+      rotation: _frameRotation,
       // Higher than a check frame: this one becomes the reference every future
       // comparison is made against, and it is encoded exactly once.
       quality: 95,

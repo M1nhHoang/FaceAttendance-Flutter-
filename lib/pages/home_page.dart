@@ -480,9 +480,8 @@ class _MyHomePageState extends State<MyHomePage>
     _lastDetectionTime = now;
 
     try {
-      final sensorOrientation =
-          cameraController!.description.sensorOrientation;
-      final inputImage = inputImageFromCamera(image, sensorOrientation);
+      final frameRotation = uprightRotation(cameraController!.description);
+      final inputImage = inputImageFromCamera(image, frameRotation);
       if (inputImage == null) return;
 
       final imageSize = inputImage.metadata!.size;
@@ -551,7 +550,7 @@ class _MyHomePageState extends State<MyHomePage>
 
       // Encoded from THIS frame rather than captured anew. See
       // `encodePreviewFrame`: a still capture is what paints the preview red.
-      final jpeg = await encodePreviewFrame(image, rotation: sensorOrientation);
+      final jpeg = await encodePreviewFrame(image, rotation: frameRotation);
       if (jpeg == null || !mounted) return;
 
       _lastPostAt = DateTime.now();

@@ -1,7 +1,33 @@
+import 'dart:io' show Platform;
 import 'dart:ui' show Size;
 
 import 'package:camera/camera.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
+
+/// Degrees clockwise the streamed frame must be turned to stand upright.
+///
+/// Every call site used to read `CameraDescription.sensorOrientation` directly.
+/// On Android that describes something real -- how the sensor sits relative to
+/// the device's natural orientation -- and both the detector and the JPEG
+/// encoder need it.
+///
+/// On iOS it describes nothing. The camera plugin reports a hardcoded 90 for
+/// every camera on every device, while AVFoundation hands the stream over
+/// already upright. Passing that 90 to `img.copyRotate` turned every uploaded
+/// frame a quarter turn clockwise: the subject's head against the right edge,
+/// their neck against the left. `copyRotate` takes positive angles clockwise,
+/// measured rather than assumed, because getting the sign backwards here ships
+/// an upside-down face instead of a sideways one.
+///
+/// That was not a cosmetic fault. The JPEG is what the server runs recognition
+/// on, so iOS was enrolling and checking sideways faces against the upright ones
+/// captured on Android.
+///
+/// Read at the point the frame is used, not cached at start-up: the plugin
+/// re-orients the stream when the device rotates, so this is only stable for as
+/// long as the orientation is.
+int uprightRotation(CameraDescription camera) =>
+    Platform.isIOS ? 0 : camera.sensorOrientation;
 
 /// A live preview frame packaged for ML Kit.
 ///
@@ -29,13 +55,16 @@ import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 /// iOS streams BGRA, which is also single-plane, and the iOS bridge does respect
 /// the declared format -- so the format is read off the frame rather than
 /// assumed, and both platforms go through here unchanged.
-InputImage? inputImageFromCamera(CameraImage image, int sensorOrientation) {
+/// [frameRotation] comes from [uprightRotation], not from `sensorOrientation`:
+/// the detector and the encoder have to agree about which way up the frame is,
+/// and reading the raw sensor value was what let them disagree on iOS.
+InputImage? inputImageFromCamera(CameraImage image, int frameRotation) {
   // A multi-plane frame means somebody asked for yuv420 again. Refusing it is
   // better than feeding the detector bytes it will silently misread.
   if (image.planes.length != 1) return null;
   final plane = image.planes.first;
 
-  final rotation = InputImageRotationValue.fromRawValue(sensorOrientation);
+  final rotation = InputImageRotationValue.fromRawValue(frameRotation);
   final format = InputImageFormatValue.fromRawValue(image.format.raw);
   if (rotation == null || format == null) return null;
 
