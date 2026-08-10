@@ -18,12 +18,12 @@ publish_to: 'none'
 # `flutter.versionCode` separately and wins over pubspec, so the two are kept equal
 # by hand - see ios/README.md step 7.
 #
-# 16, not 15: build 15 reached App Store Connect and came back with ITMS-90683, and
-# an uploaded build number is spent whether or not it is ever released. The Android
-# bundle already built as 15 is unaffected and still uploadable - the two fixes in
-# this revision, the UIScene manifest and the location purpose string, are iOS-only.
-# This number is bumped so the next build of either platform clears everything spent.
-version: 1.0.4+16
+# 18, because 15 and 17 both reached App Store Connect and an uploaded build number
+# is spent whether or not it is ever released. 15 came back with ITMS-90683; 17 came
+# back with the identical warning, because it was built from `main` - which carries
+# neither the purpose string nor the camera rotation fix. The Android bundle built as
+# 15 is unaffected and still uploadable; every fix since is iOS-only.
+version: 1.0.4+18
 
 environment:
   sdk: ^3.8.1
