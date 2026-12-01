@@ -92,13 +92,13 @@ class Employee {
   /// Team and position on one line, for a roster row subtitle.
   String get subtitle => [position, team].whereType<String>().join(' · ');
 
-  Employee copyWith({bool? faceEnrolled}) => Employee(
+  Employee copyWith({bool? faceEnrolled, EmployeeStatus? status}) => Employee(
     id: id,
     employeeCode: employeeCode,
     fullName: fullName,
     loginName: loginName,
     role: role,
-    status: status,
+    status: status ?? this.status,
     email: email,
     phone: phone,
     position: position,

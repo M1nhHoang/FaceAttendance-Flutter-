@@ -115,13 +115,6 @@ class TimesheetDay {
   /// violation on its own; the schema records it so it can be questioned.
   bool get sourceMismatch =>
       firstSource != null && lastSource != null && firstSource != lastSource;
-
-  /// The violations of this day, ready to list. Empty when the day was clean.
-  List<String> get violationLabels => [
-    if (latePenalty.isViolation) 'Đi muộn $lateMinutes phút',
-    if (earlyPenalty.isViolation) 'Về sớm $earlyMinutes phút',
-    if (attendancePenalty.isViolation) status.label,
-  ];
 }
 
 /// `GET /timesheets/allowances` -- how much of the month's grace is left.
@@ -163,6 +156,99 @@ class AllowanceUsage {
 
   bool get lateExhausted => lateRemaining == 0;
   bool get earlyExhausted => earlyRemaining == 0;
+}
+
+/// One day of the admin page's month grid, reduced to the two facts a
+/// `GET /timesheets` row does not carry.
+class SheetDay {
+  const SheetDay({
+    required this.date,
+    required this.credit,
+    required this.dayOff,
+  });
+
+  factory SheetDay.fromJson(Map<String, dynamic> json) => SheetDay(
+    date: LocalTime.parse(json['date']) ?? DateTime(0),
+    credit: asString(json['text']),
+    dayOff: asBool(json['day_off']),
+  );
+
+  /// The calendar day.
+  final DateTime date;
+
+  /// How the server scored the day, as the grid prints it: "1", "0.5", "0", "?", or
+  /// empty when the day is not scored (it is not over, or there was nothing to
+  /// judge). The app reads it and never works it out: it depends on the policy that
+  /// was in force on the day and on the minutes worked, which the app does not hold.
+  final String credit;
+
+  /// A day nobody is expected on: a weekend, or a holiday under the policy in force.
+  final bool dayOff;
+
+  /// Half a day's credit: the page's "Nửa ngày công".
+  bool get isHalfDay => credit == '0.5';
+}
+
+/// `GET /reports/monthly` for one person: the grid the admin page draws, read for
+/// the counts above its calendar and for the credit and day-off flag of each day.
+///
+/// An ordinary employee gets their own row from it (the server scopes the answer to
+/// the caller), and the answer always has a row, an empty month and a month before
+/// the person joined included: the counts are zero and no day is scored.
+///
+/// The counts are the page's own, which is why the app asks for them here and not
+/// from `/timesheets/allowances`. That one says how many allowances were spent; this
+/// one says how many days were late or early, past the allowance or not, and the
+/// two differ whenever a late or early day was a violation.
+class MonthSheet {
+  const MonthSheet({
+    required this.lateCount,
+    required this.lateViolations,
+    required this.earlyCount,
+    required this.earlyViolations,
+    required this.days,
+    this.lateQuota,
+    this.earlyQuota,
+    this.today,
+  });
+
+  factory MonthSheet.fromJson(Map<String, dynamic> json) {
+    final rows = asObjectList(json['rows']);
+    final row = rows.isEmpty ? const <String, dynamic>{} : rows.first;
+    return MonthSheet(
+      lateCount: asInt(row['late_count']),
+      lateQuota: asIntOrNull(row['late_quota']),
+      lateViolations: asInt(row['late_violations']),
+      earlyCount: asInt(row['early_count']),
+      earlyQuota: asIntOrNull(row['early_quota']),
+      earlyViolations: asInt(row['early_violations']),
+      days: asObjectList(row['cells']).map(SheetDay.fromJson).toList(),
+      today: LocalTime.parse(json['today']),
+    );
+  }
+
+  /// The business day, from the server's own clock: before the policy's day
+  /// boundary (04:00 by default) a check still belongs to the day before, so for
+  /// those small hours this is not the phone's date. Null when the answer does not
+  /// say, and the caller then falls back to the phone's clock.
+  final DateTime? today;
+
+  /// Days that were late, whether or not each spent an allowance: the page's
+  /// "Đi trễ".
+  final int lateCount;
+
+  /// The month's allowance of late days, or null when no policy covers the month.
+  final int? lateQuota;
+
+  /// How many of the late days were violations.
+  final int lateViolations;
+
+  final int earlyCount;
+  final int? earlyQuota;
+  final int earlyViolations;
+
+  /// Every day of the month, in order.
+  final List<SheetDay> days;
 }
 
 /// What `POST /timesheets/close` reports for one day.

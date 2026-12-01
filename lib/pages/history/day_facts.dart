@@ -1,0 +1,444 @@
+import 'package:flutter/foundation.dart' show immutable;
+
+import '../../api/api.dart';
+import '../../theme/app_palette.dart';
+
+// What the employee's month says about one day, decided the way the admin web
+// page decides it.
+//
+// Everything here is a reading of a row the server already judged. The app never
+// counts lates, never decides a day was absent and never works out a day's
+// credit: `web/admin/app.js` has `dayKind`, `departureOf`, `leaveText` and
+// `dayChips`, and this file is the same rules over the same facts, so a day looks
+// the same on the phone as it does on the page HR reads. Where the page's rule
+// and a board disagree, the page wins.
+
+/// The colour of a chip in the day panel. These are the web page's `chip` classes:
+/// `bad` is red, `warn` amber, `ok` green and `neutral` the plain grey one.
+enum DayChipTone { bad, warn, ok, neutral }
+
+/// One short status word in the day panel: "Đi trễ 9 phút", "Nghỉ phép".
+@immutable
+class DayChip {
+  const DayChip(this.label, this.tone);
+
+  final String label;
+  final DayChipTone tone;
+
+  @override
+  bool operator ==(Object other) =>
+      other is DayChip && other.label == label && other.tone == tone;
+
+  @override
+  int get hashCode => Object.hash(label, tone);
+
+  @override
+  String toString() => 'DayChip($label, $tone)';
+}
+
+/// Which side of a day a check is: what it was made for.
+enum CheckSide { arrival, departure }
+
+/// What a day's departure is, by the one rule every view of the web page shares
+/// (`departureOf` in `app.js`).
+enum DepartureState {
+  /// The day is not final: today, or a past day the closing job has not reached.
+  /// The latest check may be lunch, so nothing is shown as a departure.
+  open,
+
+  /// The day is final and has no last check: one check only. Printed as "?".
+  unknown,
+
+  /// The day is final and the last check is the departure.
+  known,
+}
+
+/// A time of day as the page prints it.
+///
+/// [nextDay] is set when the check fell on the calendar day after the work date:
+/// overtime past midnight belongs to the day it started. A bare "00:30" would read
+/// as a time before the shift began, so the flag travels with the time, as it does
+/// in the web page's `clockHtml` and `clockText`.
+@immutable
+class DayClock {
+  const DayClock(this.hm, {this.nextDay = false});
+
+  /// The time of [moment] on the work date [workDate].
+  factory DayClock.of(DateTime moment, DateTime workDate) => DayClock(
+    '${_two(moment.hour)}:${_two(moment.minute)}',
+    nextDay: dateOnly(moment).isAfter(dateOnly(workDate)),
+  );
+
+  /// "08:06".
+  final String hm;
+  final bool nextDay;
+
+  /// For a sentence that a screen reader reads: "00:30 hôm sau". It is not drawn
+  /// anywhere: the page draws [hm] with a small "+1" after it when [nextDay]
+  /// ([AzClock], decision D94), and "hôm sau" is what that mark means, said in words
+  /// (decision D143). The web page's `clockText` writes the same words in brackets;
+  /// read aloud, the brackets add nothing.
+  String get text => nextDay ? '$hm hôm sau' : hm;
+
+  @override
+  bool operator ==(Object other) =>
+      other is DayClock && other.hm == hm && other.nextDay == nextDay;
+
+  @override
+  int get hashCode => Object.hash(hm, nextDay);
+
+  @override
+  String toString() => 'DayClock($text)';
+}
+
+/// One line of text on a calendar tile under the day number.
+@immutable
+class TileLine {
+  const TileLine(this.text, {this.nextDay = false});
+
+  final String text;
+
+  /// Drawn as a small "+1" after the time, the way the web page's tile does.
+  final bool nextDay;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TileLine && other.text == text && other.nextDay == nextDay;
+
+  @override
+  int get hashCode => Object.hash(text, nextDay);
+
+  @override
+  String toString() => 'TileLine($text${nextDay ? ' +1' : ''})';
+}
+
+/// A calendar date with the time of day dropped, in the device's own zone.
+DateTime dateOnly(DateTime moment) =>
+    DateTime(moment.year, moment.month, moment.day);
+
+String _two(int value) => value.toString().padLeft(2, '0');
+
+/// "Thứ 5, 19/11": the day as a list names it, with no year (the month is above
+/// the list). A Sunday is "Chủ Nhật, 22/11".
+String shortDayTitle(DateTime day) =>
+    '${LocalTime.weekdayVi(day)}, ${_two(day.day)}/${_two(day.month)}';
+
+/// "9 phút", or "1 giờ 5 phút" from an hour up: `duration` in `app.js`.
+String durationText(int minutes) {
+  if (minutes < 60) return '$minutes phút';
+  return '${minutes ~/ 60} giờ ${minutes % 60} phút';
+}
+
+/// One day of the month, with the server's row for it when there is one.
+///
+/// A day with no row is a day the server has nothing to say about: a weekend, a
+/// day to come, a day nobody has closed that has no checks. It has a number and
+/// nothing else, except today, which can always be opened.
+@immutable
+class DayFacts {
+  const DayFacts({
+    required this.date,
+    required this.today,
+    this.row,
+    this.sheet,
+    this.hours,
+  });
+
+  /// The day, as a date with no time of day.
+  final DateTime date;
+
+  /// Today, as a date with no time of day.
+  final DateTime today;
+
+  /// The server's row for the day, from `GET /timesheets`: a judged day, or an
+  /// open one with its bare facts.
+  final TimesheetDay? row;
+
+  /// What the admin page's grid says about the day, from `GET /reports/monthly`:
+  /// its credit and whether it is a day off. Null when that answer is not to hand
+  /// (a test, or a day outside the month).
+  final SheetDay? sheet;
+
+  /// The hours of the policy that covers the person on this day, from the month's grid
+  /// (`GET /reports/monthly`): "08:00" to "17:30". Only the admin's lists have them, for
+  /// what a day with a single check is told apart by ([lonelyCheck]). Null when that
+  /// answer is not to hand.
+  final PolicyHours? hours;
+
+  bool get hasRow => row != null;
+  bool get isToday => date == today;
+
+  /// A day nobody is expected on, as the server says. Unknown counts as a working
+  /// day: the app does not guess a weekend from the calendar.
+  bool get isDayOff => sheet?.dayOff ?? false;
+
+  /// The server scored the day as half a day: the page's "Nửa ngày công".
+  bool get isHalfDay => sheet?.isHalfDay ?? false;
+
+  /// Whether a tap can open it. A day with a row has something to say, and today
+  /// can be opened even when it is "Chưa chấm công". Today as a day off with no
+  /// row has nothing to say, as on the page, where such a tile is not a button.
+  bool get isOpenable => hasRow || (isToday && !isDayOff);
+
+  /// What the checks fetched for this day depend on. A panel that holds the checks of
+  /// a day reads them again when this changes, and not when only the object does:
+  /// the page builds a new [DayFacts] every time it is asked.
+  String get signature =>
+      '${row?.checkCount}|${row?.firstCheck}|${row?.lastCheck}|${row?.isFinal}';
+
+  bool get isFinal => row?.isFinal ?? false;
+  bool get isExcused => row?.isExcused ?? false;
+  bool get isAbsent => row?.status == DayStatus.absent;
+  bool get isMissingCheck => row?.status == DayStatus.missingCheck;
+
+  /// The day has checks the app can fetch the photographs and places of.
+  bool get hasChecks {
+    final r = row;
+    return r != null && !isAbsent && r.checkCount > 0;
+  }
+
+  /// What the only check of a day is, for a day that has exactly one (decision D111):
+  /// its arrival when it was made before the middle of the hours the person's policy
+  /// asks for, its departure from the middle on. Null for a day with no check or with
+  /// several, where the first is the arrival and the last the departure.
+  ///
+  /// With one check the server cannot say which side it is (v2 has no direction): the
+  /// first check is the arrival and the last the departure, and a day with one has the
+  /// same check as both. So the hour decides, the way a person reading the day would:
+  /// 07:49 of 08:00 to 17:30 is somebody who arrived, 18:05 is somebody who left having
+  /// forgotten to check in. Without the policy's hours, the usual 08:00 to 17:30 are
+  /// used, as the form of a time does when it cannot read them. An overnight policy
+  /// (22:00 to 06:00) has its middle at 02:00 of the morning after.
+  CheckSide? get lonelyCheck {
+    final r = row;
+    final only = r?.firstCheck;
+    if (r == null || only == null || r.checkCount != 1) return null;
+    final start = ClockTime.tryParse(hours?.start) ?? const ClockTime(8, 0);
+    final end = ClockTime.tryParse(hours?.end) ?? const ClockTime(17, 30);
+    final from = start.minutesSinceMidnight;
+    var to = end.minutesSinceMidnight;
+    if (to <= from) to += 24 * 60;
+    final at = only.difference(date).inMinutes;
+    return at * 2 < from + to ? CheckSide.arrival : CheckSide.departure;
+  }
+
+  /// Which of the tile colours the day gets, or null for a day that is only a
+  /// number.
+  ///
+  /// `dayKind` in `app.js`, with one difference: today with nothing recorded is
+  /// `now` here, where the page draws a dashed "ghost" tile that is not one of
+  /// the six the boards name. Today stays outlined in blue when it is a day off
+  /// too: the outline says "this is today", and on a day off there is nothing
+  /// more to say. A day with no row that is not today stays a bare number.
+  DayKind? get kind {
+    final r = row;
+    if (r == null) return isToday ? DayKind.now : null;
+    if (!r.isFinal) return isToday ? DayKind.now : DayKind.open;
+    if (r.isExcused) return DayKind.leave;
+    if (r.status == DayStatus.absent) return DayKind.bad;
+    if (r.status == DayStatus.missingCheck) return DayKind.miss;
+    if (r.lateMinutes > 0 || r.earlyMinutes > 0) return DayKind.warn;
+    return DayKind.ok;
+  }
+
+  /// The first check of the day, when there is one.
+  DayClock? get arrival {
+    final first = row?.firstCheck;
+    return first == null ? null : DayClock.of(first, date);
+  }
+
+  /// What the departure is, or null when the day has no arrival to depart from
+  /// (an absence, or nothing recorded).
+  DepartureState? get departureState {
+    final r = row;
+    if (r == null || r.firstCheck == null) return null;
+    if (!r.isFinal) return DepartureState.open;
+    if (r.lastCheck == null) return DepartureState.unknown;
+    return DepartureState.known;
+  }
+
+  /// The departure, only when the day is final and has one.
+  DayClock? get departure {
+    if (departureState != DepartureState.known) return null;
+    return DayClock.of(row!.lastCheck!, date);
+  }
+
+  /// The arrival counts as late: `flaggedLate`. An excused day is not late, and a
+  /// day that is not final has no verdict at all.
+  bool get flaggedLate => isFinal && !isExcused && (row?.lateMinutes ?? 0) > 0;
+
+  /// The departure counts as early: `flaggedEarly`.
+  bool get flaggedEarly =>
+      isFinal && !isExcused && (row?.earlyMinutes ?? 0) > 0;
+
+  /// The day is a missing check on a working day, which is the violation a "?"
+  /// in amber means: `flaggedMissing`.
+  bool get flaggedMissing => isFinal && !isExcused && isMissingCheck;
+
+  /// What an excused day is called: a whole day off, or half of one when the
+  /// person still checked in (3.2.5). Null when the day is not excused.
+  String? get leaveLabel {
+    if (!isExcused) return null;
+    return isAbsent ? 'Nghỉ phép' : 'Nghỉ phép nửa buổi';
+  }
+
+  /// The lines under the number on the tile. An excused day keeps showing what
+  /// happened (the times, or "Vắng") and only changes colour.
+  ///
+  /// The departure is "…" while the day is open, as the board draws today's tile,
+  /// and "?" when the day is final and has none.
+  List<TileLine> get tileLines {
+    if (row == null) return const [];
+    if (isAbsent) return const [TileLine('Vắng')];
+    final arrival = this.arrival;
+    final state = departureState;
+    if (arrival == null || state == null) return const [];
+    return [
+      TileLine(arrival.hm, nextDay: arrival.nextDay),
+      switch (state) {
+        DepartureState.open => const TileLine('…'),
+        DepartureState.unknown => const TileLine('?'),
+        DepartureState.known => TileLine(
+          departure!.hm,
+          nextDay: departure!.nextDay,
+        ),
+      },
+    ];
+  }
+
+  /// "Đi trễ 9 phút": red when the server judged the lateness a violation, amber
+  /// when it only spent one of the month's allowances. Null when the day has no
+  /// lateness to report: not judged yet, absent, on leave, or on time.
+  ///
+  /// A day on leave is not late, and "Nghỉ phép nửa buổi" says why.
+  DayChip? get lateChip {
+    final r = row;
+    if (r == null || !r.isFinal || isAbsent || isExcused || r.lateMinutes <= 0) {
+      return null;
+    }
+    return DayChip(
+      'Đi trễ ${durationText(r.lateMinutes)}',
+      r.latePenalty.isViolation ? DayChipTone.bad : DayChipTone.warn,
+    );
+  }
+
+  /// "Về sớm 37 phút", on the same terms as [lateChip].
+  DayChip? get earlyChip {
+    final r = row;
+    if (r == null ||
+        !r.isFinal ||
+        isAbsent ||
+        isExcused ||
+        r.earlyMinutes <= 0) {
+      return null;
+    }
+    return DayChip(
+      'Về sớm ${durationText(r.earlyMinutes)}',
+      r.earlyPenalty.isViolation ? DayChipTone.bad : DayChipTone.warn,
+    );
+  }
+
+  /// "Vắng", red until somebody has excused the day, and then plain.
+  DayChip? get absentChip => isAbsent
+      ? DayChip('Vắng', isExcused ? DayChipTone.neutral : DayChipTone.bad)
+      : null;
+
+  /// "Thiếu giờ ra": a working day with one check and no departure. Amber, as the
+  /// page draws it, until somebody has excused the day.
+  DayChip? get missingChip {
+    final r = row;
+    if (r == null || !r.isFinal || !isMissingCheck) return null;
+    return DayChip(
+      'Thiếu giờ ra',
+      isExcused ? DayChipTone.neutral : DayChipTone.warn,
+    );
+  }
+
+  /// The short status words of the day panel: `dayChips` in `app.js`.
+  ///
+  /// Three of the page's chips are left out: "Đúng giờ", "Đang trong ca" and
+  /// "Chưa chốt". The boards draw no chip for an ordinary day or for today, and
+  /// the tile colour already says as much (decision D21). Every other chip is the
+  /// page's, "Nửa ngày công" included.
+  List<DayChip> get chips {
+    final r = row;
+    if (r == null) {
+      // Not "Chưa chấm công" on a day off: nobody is expected to (the page does not
+      // open such a day at all).
+      return isToday && !isDayOff
+          ? const [DayChip('Chưa chấm công', DayChipTone.neutral)]
+          : const [];
+    }
+
+    // An excused day is no longer a violation: its facts keep a neutral chip.
+    DayChipTone tone(DayChipTone t) => isExcused ? DayChipTone.neutral : t;
+
+    final out = <DayChip>[];
+    final absent = absentChip;
+    if (absent != null) {
+      out.add(absent);
+    } else if (r.isFinal) {
+      final late = lateChip;
+      if (late != null) out.add(late);
+      final early = earlyChip;
+      if (early != null) out.add(early);
+      // The server scored the day as half a day. The page says so after the
+      // lateness and the early leave, and the credit is the server's to give.
+      if (isHalfDay) {
+        out.add(DayChip('Nửa ngày công', tone(DayChipTone.warn)));
+      }
+      final missing = missingChip;
+      if (missing != null) out.add(missing);
+      if (r.status == DayStatus.dayOff) {
+        out.add(const DayChip('Ngày nghỉ', DayChipTone.neutral));
+      }
+      // A single check on a day off: the departure is unknown, but no rule was
+      // broken, so the chip is neutral.
+      if (!isMissingCheck && departureState == DepartureState.unknown) {
+        out.add(const DayChip('Chỉ 1 lượt chấm công', DayChipTone.neutral));
+      }
+    }
+    final leave = leaveLabel;
+    if (leave != null) out.add(DayChip(leave, DayChipTone.ok));
+    return out;
+  }
+
+  /// "Ngày 12: vào 07:37, ra không có": what a screen reader says, and what a test
+  /// finds a tile by. The words are the web page's `describeDay`.
+  String get semanticLabel => 'Ngày ${date.day}: $description';
+
+  /// The same sentence without the day in front of it, for a row that names whose
+  /// day it is in its own words: "vào 07:37, ra không có".
+  String get description {
+    if (row == null) {
+      return isToday ? 'hôm nay, chưa có lượt chấm công' : 'không có dữ liệu';
+    }
+    final leave = leaveLabel?.toLowerCase();
+    if (isAbsent) {
+      return 'vắng, không có lượt chấm công${leave == null ? '' : ', $leave'}';
+    }
+    final arrival = this.arrival;
+    if (arrival == null) return 'không có lượt chấm công';
+
+    final text = StringBuffer('vào ${arrival.text}');
+    if (flaggedLate) text.write(' (trễ)');
+    switch (departureState!) {
+      case DepartureState.open:
+        text.write(
+          isToday ? ', chưa chấm công ra' : ', ngày chưa chốt, chưa biết giờ ra',
+        );
+      case DepartureState.unknown:
+        text.write(', ra không có');
+      case DepartureState.known:
+        text.write(', ra ${departure!.text}');
+        if (flaggedEarly) text.write(' (về sớm)');
+    }
+    if (leave != null) text.write(', $leave');
+    return text.toString();
+  }
+
+  /// "Thứ 5, 19/11/2026": the title of the day panel.
+  String get title =>
+      '${LocalTime.weekdayVi(date)}, '
+      '${_two(date.day)}/${_two(date.month)}/${date.year}';
+}

@@ -73,6 +73,7 @@ export 'employee_scope.dart';
 export 'endpoints/report_endpoints.dart' show ExportResult;
 export 'local_time.dart';
 export 'models/attendance.dart';
+export 'models/company_month.dart';
 export 'models/device.dart';
 export 'models/employee.dart';
 export 'models/enums.dart';

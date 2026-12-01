@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 import 'dart:ui' show Size;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../api_client.dart';
 import '../api_exception.dart';
 import '../employee_scope.dart';
@@ -81,13 +83,22 @@ class AttendanceEndpoints {
     List<int>? bytes,
     double? latitude,
     double? longitude,
+    double? accuracy,
+    Duration? locationAge,
+    bool? mocked,
   }) async {
     final envelope = await _client.postImage(
       '/checks/station',
       filePath: filePath,
       bytes: bytes,
       station: true,
-      fields: _coordinateFields(latitude, longitude),
+      fields: locationFields(
+        latitude,
+        longitude,
+        accuracy: accuracy,
+        age: locationAge,
+        mocked: mocked,
+      ),
     );
     final frame = asObject(envelope.meta['frame']);
     final width = asIntOrNull(frame['width']);
@@ -117,12 +128,21 @@ class AttendanceEndpoints {
     List<int>? bytes,
     double? latitude,
     double? longitude,
+    double? accuracy,
+    Duration? locationAge,
+    bool? mocked,
   }) async {
     final envelope = await _client.postImage(
       '/checks/mobile',
       filePath: filePath,
       bytes: bytes,
-      fields: _coordinateFields(latitude, longitude),
+      fields: locationFields(
+        latitude,
+        longitude,
+        accuracy: accuracy,
+        age: locationAge,
+        mocked: mocked,
+      ),
     );
     return CheckOutcome.fromJson(envelope.object);
   }
@@ -209,9 +229,33 @@ class AttendanceEndpoints {
 
   /// Both coordinates or neither, matching the database constraint. A valid
   /// latitude beside a malformed longitude is not a location.
-  Map<String, String> _coordinateFields(double? latitude, double? longitude) {
+  ///
+  /// The quality of the fix goes only with the fix: `accuracy` in metres,
+  /// `location_age` in whole seconds from the fix to the check, measured on
+  /// this device, and `mocked` when the OS said a mock provider supplied it.
+  /// Each is left out when it is missing or not a sensible number. A server
+  /// that predates them reads only `lat` and `lng` and ignores the rest.
+  ///
+  /// Public for tests only: [ApiClient.postImage] sends through its own HTTP
+  /// client, so a test cannot intercept the multipart body.
+  @visibleForTesting
+  static Map<String, String> locationFields(
+    double? latitude,
+    double? longitude, {
+    double? accuracy,
+    Duration? age,
+    bool? mocked,
+  }) {
     if (latitude == null || longitude == null) return const {};
+    if (!latitude.isFinite || !longitude.isFinite) return const {};
     if (latitude.abs() > 90 || longitude.abs() > 180) return const {};
-    return {'lat': latitude.toString(), 'lng': longitude.toString()};
+    return {
+      'lat': latitude.toString(),
+      'lng': longitude.toString(),
+      if (accuracy != null && accuracy.isFinite && accuracy >= 0)
+        'accuracy': accuracy.toStringAsFixed(1),
+      if (age != null && !age.isNegative) 'location_age': '${age.inSeconds}',
+      if (mocked != null) 'mocked': mocked ? 'true' : 'false',
+    };
   }
 }

@@ -5,13 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
-import 'package:geocoding/geocoding.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../api/api.dart';
+import '../services/check_location.dart';
 import '../utils/camera_frame.dart';
 import '../utils/camera_input.dart';
 import '../utils/camera_lifecycle.dart';
@@ -83,7 +82,6 @@ class _IdentificationPageState extends State<IdentificationPage>
   bool _showOverlay = false;
   bool _hasFaceDetected = false;
   static const int _frameSkipLimit = 3;
-  Timer? _locationTimer;
   static const int _detectionIntervalMs = 1000;
   DateTime _lastDetectionTime = DateTime.now().subtract(
     const Duration(milliseconds: _detectionIntervalMs),
@@ -99,8 +97,35 @@ class _IdentificationPageState extends State<IdentificationPage>
   List<_ResultLine> _resultLines = const [];
   _ResultKind? _resultKind;
 
-  Position? _initialPosition;
-  String? _initialAddress;
+  /// Followed for as long as this screen is open; see `check_location.dart`.
+  /// The address is looked up from the same fixes and shown on the result card
+  /// only when it belongs to the fix the check was sent with.
+  late final CheckAddress _address = CheckAddress(onChanged: _onAddress);
+  late final CheckLocation _location = CheckLocation(onFix: _address.offer);
+
+  /// The fix the check was sent with, or null when it went without one.
+  CheckFix? _sentFix;
+
+  /// Another route covers this screen, so the location stays paused even if the
+  /// app goes to the background and comes back.
+  bool _covered = false;
+
+  /// A late address replaces the coordinates on a card that is still up.
+  void _onAddress(String? address) {
+    final fix = _sentFix;
+    if (!mounted ||
+        fix == null ||
+        _resultKind != _ResultKind.recorded ||
+        _resultLines.length < 2) {
+      return;
+    }
+    setState(() {
+      _resultLines = [
+        _resultLines.first,
+        _ResultLine(_address.placeFor(fix), icon: Icons.place_outlined),
+      ];
+    });
+  }
   List<Face> _facesDetected = [];
 
   /// The server has said this account has no enrolled face.
@@ -155,7 +180,8 @@ class _IdentificationPageState extends State<IdentificationPage>
   ///
   /// This used to be a clock measured from `_faceSinceAt` -- when the face
   /// entered the frame -- which sounds equivalent and is not. Waiting for a GPS
-  /// fix takes up to about sixteen seconds with the face in shot the whole time,
+  /// fix took up to about sixteen seconds then (eight now) with the face in
+  /// shot the whole time,
   /// so the FIRST 422 to arrive after it already read as "six seconds of
   /// failure". One blurred frame then told a properly enrolled employee that
   /// their account has no face and stopped uploading entirely, with no way back
@@ -189,11 +215,12 @@ class _IdentificationPageState extends State<IdentificationPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _initLocationOnce();
-    _requestPermissions().then((_) => initializeCamera());
-
-    _locationTimer = Timer.periodic(const Duration(minutes: 10), (timer) {
-      _initLocationOnce();
+    // The location follows the permission request rather than racing it, so
+    // the user is not shown two location dialogs at once.
+    _requestPermissions().then((_) {
+      if (!mounted) return;
+      initializeCamera();
+      _location.start();
     });
   }
 
@@ -208,17 +235,44 @@ class _IdentificationPageState extends State<IdentificationPage>
     routeObserver.unsubscribe(this);
     WidgetsBinding.instance.removeObserver(this);
 
-    // Stop the stream before disposing the controller: disposing mid-stream
-    // throws on Android.
-    stopCameraStream();
-    cameraController?.dispose();
-    cameraController = null;
-    isCameraDisposed = true;
+    // The camera is released by CameraLifecycle.dispose, queued behind any
+    // camera operation still in flight. Disposing it here as well, unawaited,
+    // is what let the close overlap a watchdog rebuild and crash the process.
 
     _faceDetector.close();
-    _locationTimer?.cancel();
+    _location.dispose();
+    _address.close();
     flutterTts.stop();
     super.dispose();
+  }
+
+  /// The location is followed only while this screen is in front: paused with
+  /// the camera when the app goes to the background or another route covers
+  /// it, and started again when it comes back.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    _location.appInactive = state == AppLifecycleState.inactive;
+    if (state == AppLifecycleState.resumed) {
+      if (!_covered) _location.resume();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _location.pause();
+    }
+  }
+
+  @override
+  void didPushNext() {
+    super.didPushNext();
+    _covered = true;
+    _location.pause();
+  }
+
+  @override
+  void didPopNext() {
+    super.didPopNext();
+    _covered = false;
+    _location.resume();
   }
 
   /// Re-open the camera when this route comes back to the front.
@@ -230,11 +284,13 @@ class _IdentificationPageState extends State<IdentificationPage>
   /// that had been torn down underneath us and a preview that never returned.
   Future<void> _requestPermissions() async {
     var cameraStatus = await Permission.camera.request();
-    var locationStatus = await Permission.locationWhenInUse.request();
+    // Not requested when approximate or precise location is already granted:
+    // on Android 12+ a request over approximate-only permission shows the
+    // "change to precise?" dialog at every opening of this screen.
+    await requestLocationPermissionIfNeeded();
     var storageStatus = await Permission.storage.request();
     if (kDebugMode) {
       print("Camera permission: $cameraStatus");
-      print("Location permission: $locationStatus");
       print("Storage permission: $storageStatus");
     }
   }
@@ -259,6 +315,12 @@ class _IdentificationPageState extends State<IdentificationPage>
     });
   }
 
+  /// No rebuild while a check is waiting for a fix or for the server. The
+  /// emulator's stream has been seen to stall for most of that wait, and a
+  /// rebuild then lands a second before the screen closes.
+  @override
+  bool get mayRebuildCamera => !_isSending;
+
   @override
   Future<void> onCameraFrame(CameraImage image) async {
     if (!isCameraStreamActive) return;
@@ -280,6 +342,11 @@ class _IdentificationPageState extends State<IdentificationPage>
     }
     _lastDetectionTime = now;
 
+    // Whether THIS frame took the right to send. Only the frame that did may
+    // give it back: a frame that returns early (no face, nothing to send) must
+    // not clear the flag while an earlier frame's check is still waiting for a
+    // fix or for the server, or the next frame starts a second check.
+    var claimed = false;
     try {
       final frameRotation = uprightRotation(cameraController!.description);
       final inputImage = inputImageFromCamera(image, frameRotation);
@@ -323,9 +390,13 @@ class _IdentificationPageState extends State<IdentificationPage>
       // backgrounding the app and returning restarts the stream from
       // `didChangeAppLifecycleState`, which would otherwise resume posting
       // frames that can only 403 again behind the dialog.
-      if (_givenUp || _mismatchShown) return;
+      //
+      // `_isSending` is checked again here: another frame may have claimed it
+      // while the detector above was being awaited.
+      if (_givenUp || _mismatchShown || _isSending) return;
 
       _isSending = true;
+      claimed = true;
       await _sendCheck(image, frameRotation);
     } catch (e, st) {
       if (kDebugMode) {
@@ -336,88 +407,7 @@ class _IdentificationPageState extends State<IdentificationPage>
         _hasFaceDetected = false;
       });
     } finally {
-      _isSending = false;
-    }
-  }
-
-  Future<void> _initLocationOnce() async {
-    try {
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied ||
-            permission == LocationPermission.deniedForever) {
-          throw Exception("User did not grant location permission.");
-        }
-      }
-
-      Future<Position> getPositionWithRetry({int retries = 3}) async {
-        for (int i = 0; i < retries; i++) {
-          try {
-            Position? pos = await Geolocator.getLastKnownPosition();
-            if (pos != null) return pos;
-
-            pos = await Geolocator.getCurrentPosition(
-              locationSettings: const LocationSettings(
-                accuracy: LocationAccuracy.low,
-                timeLimit: Duration(seconds: 5),
-              ),
-            );
-            return pos;
-          } catch (_) {}
-          await Future.delayed(const Duration(milliseconds: 500));
-        }
-        throw Exception("Failed to get location $retries times.");
-      }
-
-      Position position = await getPositionWithRetry();
-
-      if (!mounted) return;
-      setState(() {
-        _initialPosition = position;
-      });
-
-      // Reverse geocoding is not awaited: the coordinates are what the check
-      // needs, and the street name is only ever read back to the user.
-      Future<void> fetchAddress(Position pos) async {
-        try {
-          List<Placemark> placemarks = await placemarkFromCoordinates(
-            pos.latitude,
-            pos.longitude,
-          );
-          String address = "";
-          if (placemarks.isNotEmpty) {
-            final place = placemarks.first;
-            address = [
-              place.street,
-              place.subLocality,
-              place.locality,
-              place.administrativeArea,
-              place.country,
-            ].where((e) => e != null && e.isNotEmpty).join(', ');
-          }
-          if (!mounted) return;
-          setState(() {
-            _initialAddress = address;
-          });
-          if (kDebugMode) print("Location: $address");
-        } catch (_) {
-          if (!mounted) return;
-          setState(() {
-            _initialAddress = "Unknown";
-          });
-        }
-      }
-
-      fetchAddress(position);
-    } catch (e) {
-      if (kDebugMode) print("Failed to get location: $e");
-      if (!mounted) return;
-      setState(() {
-        _initialPosition = null;
-        _initialAddress = "Unknown";
-      });
+      if (claimed) _isSending = false;
     }
   }
 
@@ -458,26 +448,40 @@ class _IdentificationPageState extends State<IdentificationPage>
         return;
       }
 
-      // Location is attached when it is known and simply left out when it is
-      // not. v1 refused to send at all without a fix, which meant an employee
-      // with GPS switched off could not check in; the schema takes both
-      // coordinates or neither, so absent is a valid answer.
-      if (_initialPosition == null) {
-        // Three attempts at five seconds each: up to ~16.5s in which the screen
-        // used to look like a frozen preview. Say what it is waiting for.
-        _setCapture(_Capture.locating);
-        await _initLocationOnce();
-      }
+      // Location is attached when a fresh fix is available and simply left out
+      // when it is not. v1 refused to send at all without a fix, which meant an
+      // employee with GPS switched off could not check in; the schema takes
+      // both coordinates or neither, so absent is a valid answer.
+      //
+      // Only a fix taken moments ago and accurate to a few tens of metres is
+      // used. Without one this waits a few seconds for a new fix, and says so
+      // on the hint strip while it does.
+      final fix = await _location.fixForCheck(
+        onWaiting: () => _setCapture(_Capture.locating),
+      );
+      traceLocation('phone check sends: ${fix ?? 'no coordinates'}');
+      _sentFix = fix;
+      // Looked up for whatever the check carries, accurate or not: the card
+      // shows the address of the place the check was sent from.
+      if (fix != null) _address.offer(fix);
 
       _setCapture(_Capture.sending);
 
       final outcome = await Api.attendance.mobileCheck(
         bytes: jpeg,
-        latitude: _initialPosition?.latitude,
-        longitude: _initialPosition?.longitude,
+        latitude: fix?.latitude,
+        longitude: fix?.longitude,
+        accuracy: fix?.accuracy,
+        locationAge: fix?.age,
+        mocked: fix?.mocked,
       );
 
       if (!mounted) return;
+
+      // The job is done and the screen closes in a moment. From here the camera
+      // is left exactly as it is until dispose: a watchdog rebuild in this last
+      // second put a close and a reopen right on top of the screen's own close.
+      retireCamera();
 
       // `recorded: false` gets the same answer as `true`, deliberately.
       //
@@ -498,7 +502,10 @@ class _IdentificationPageState extends State<IdentificationPage>
       final time = outcome.loggedAt == null
           ? ''
           : ' ${DateFormat('HH:mm:ss').format(outcome.loggedAt!)}';
-      final where = _initialAddress ?? 'Không rõ vị trí';
+      // The place this check was sent from, never an earlier one: the address
+      // when it is known and near the fix, otherwise the coordinates and their
+      // accuracy; "Không rõ vị trí" only for a check that carried no fix.
+      final where = _address.placeFor(fix);
 
       setState(() {
         // Recognised, so the run of misses is over -- and so is this screen's
@@ -549,6 +556,7 @@ class _IdentificationPageState extends State<IdentificationPage>
         // stack instead of one.
         if (_mismatchShown) return;
         _mismatchShown = true;
+        retireCamera();
         stopCameraStream();
 
         // Taken before the await, because this State's `context` is what the

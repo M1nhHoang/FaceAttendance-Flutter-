@@ -96,7 +96,8 @@ void main() {
         throwsA(isA<ApiException>()
             .having((e) => e.statusCode, 'statusCode', 403)
             .having((e) => e.isForbidden, 'isForbidden', isTrue)
-            .having((e) => e.message, 'message', 'insufficient privileges')),
+            .having((e) => e.message, 'message',
+                'Bạn không có quyền thực hiện việc này.')),
       );
     });
 
@@ -303,7 +304,10 @@ void main() {
       expect(day.latePenalty.spentAllowance, isTrue);
       expect(day.attendancePenalty, Penalty.violation);
       expect(day.hasViolation, isTrue);
-      expect(day.violationLabels, ['Thiếu lượt chấm']);
+      // The words of a violation are the screen's now (`ViolationDay.tags`); what is
+      // left of the old list's wording is the label of the attendance axis, in the
+      // page's words (decision D5).
+      expect(day.status.label, 'Thiếu giờ ra');
     });
 
     test('a source mismatch is visible without being a violation', () {
@@ -394,7 +398,7 @@ void main() {
 
       expect(repeat.recognised, isTrue);
       expect(repeat.outcome!.isDuplicate, isTrue);
-      expect(repeat.outcome!.reason, contains('60 seconds'));
+      expect(repeat.outcome!.reason, 'Bạn vừa chấm công xong rồi.');
     });
   });
 

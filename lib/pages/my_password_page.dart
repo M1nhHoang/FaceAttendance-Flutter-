@@ -5,10 +5,11 @@ import '../widgets/widgets.dart';
 
 /// Change your own password, proving the current one first.
 ///
-/// Distinct from [ChangePasswordPage], which is HR or admin *resetting* somebody
-/// who is locked out and therefore cannot be asked for the old password. Here the
-/// old one is required, because without it an unlocked handset left on a desk is
-/// enough for a passer-by to take the account over permanently.
+/// Distinct from the form of the Nhân sự profile that sets somebody's password
+/// (`showStaffPasswordReset` in `staff/staff_password.dart`), which is an admin
+/// *resetting* somebody who is locked out and therefore cannot be asked for the old
+/// password. Here the old one is required, because without it an unlocked handset
+/// left on a desk is enough for a passer-by to take the account over permanently.
 ///
 /// v1 had `POST /change_password`, which took a username plus the current
 /// password and was open to anyone who could reach the server -- so it was also

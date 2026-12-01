@@ -1,0 +1,268 @@
+import '../local_time.dart';
+import 'enums.dart';
+import 'json_read.dart';
+import 'timesheet.dart';
+
+/// What `GET /reports/monthly` says about one person on one day: the cell of the
+/// admin page's grid.
+///
+/// A cell carries everything a `GET /timesheets` row does, and what that row does
+/// not: whether the day is a day off for the person, whether it is today, and how the
+/// server scored it. That is why the list of a day's people is drawn from these cells
+/// and not from the rows: the people the day has no row for are in it too, and the
+/// page's grid, which the app has to agree with, is made of the same cells.
+///
+/// The times arrive as "HH:MM" with a flag for the calendar day after the work date,
+/// as the page prints them. [toTimesheetDay] puts them back into dates, so that the
+/// reading of a day written for the rows (`DayFacts`) serves the cells as well.
+class SheetCell {
+  const SheetCell({
+    required this.date,
+    required this.dayOff,
+    required this.isToday,
+    required this.credit,
+    required this.isFinal,
+    required this.excused,
+    required this.checkCount,
+    required this.lateMinutes,
+    required this.earlyMinutes,
+    this.status,
+    this.firstCheck,
+    this.lastCheck,
+    this.firstCheckNextDay = false,
+    this.lastCheckNextDay = false,
+    this.workedMinutes,
+    this.latePenalty = Penalty.unknown,
+    this.earlyPenalty = Penalty.unknown,
+    this.attendancePenalty = Penalty.unknown,
+    this.excuseReason,
+    this.policyId,
+  });
+
+  factory SheetCell.fromJson(Map<String, dynamic> json) => SheetCell(
+    date: LocalTime.parse(json['date']) ?? DateTime(0),
+    dayOff: asBool(json['day_off']),
+    isToday: asBool(json['is_today']),
+    credit: asString(json['text']),
+    // Null is the information: no row for the day, nothing is known.
+    status: json['status'] == null ? null : DayStatus.parse(json['status']),
+    firstCheck: asStringOrNull(json['first_check']),
+    lastCheck: asStringOrNull(json['last_check']),
+    firstCheckNextDay: asBool(json['first_check_next_day']),
+    lastCheckNextDay: asBool(json['last_check_next_day']),
+    checkCount: asInt(json['check_count']),
+    workedMinutes: asIntOrNull(json['worked_minutes']),
+    lateMinutes: asInt(json['late_minutes']),
+    earlyMinutes: asInt(json['early_minutes']),
+    latePenalty: Penalty.parse(json['late_penalty']),
+    earlyPenalty: Penalty.parse(json['early_penalty']),
+    attendancePenalty: Penalty.parse(json['attendance_penalty']),
+    isFinal: asBool(json['is_final']),
+    excused: asBool(json['excused']),
+    excuseReason: asStringOrNull(json['excuse_reason']),
+    policyId: asIntOrNull(json['policy_id']),
+  );
+
+  /// The calendar day.
+  final DateTime date;
+
+  /// A day nobody is expected on, under the policy that covers the person.
+  final bool dayOff;
+  final bool isToday;
+
+  /// How the server scored the day: "1", "0.5", "0", "?", or empty when it is not
+  /// scored. Read, never worked out.
+  final String credit;
+
+  /// Null when the server has no row for the day: a weekend, a day to come, today
+  /// before the first check.
+  final DayStatus? status;
+
+  /// "08:03", or null.
+  final String? firstCheck;
+  final String? lastCheck;
+
+  /// The check fell on the calendar day after [date]: overtime past midnight.
+  final bool firstCheckNextDay;
+  final bool lastCheckNextDay;
+
+  final int checkCount;
+  final int? workedMinutes;
+  final int lateMinutes;
+  final int earlyMinutes;
+  final Penalty latePenalty;
+  final Penalty earlyPenalty;
+  final Penalty attendancePenalty;
+  final bool isFinal;
+
+  /// Somebody forgave the day.
+  final bool excused;
+  final String? excuseReason;
+
+  /// The policy that judged the day, or covers it when it has no verdict yet.
+  final int? policyId;
+
+  bool get hasRow => status != null;
+
+  /// What [SheetDay] keeps of the cell: the credit and the day-off flag.
+  SheetDay toSheetDay() => SheetDay(date: date, credit: credit, dayOff: dayOff);
+
+  /// The cell as the row `GET /timesheets` would have sent for it, or null when the
+  /// cell has no row.
+  ///
+  /// The cell does not say who excused the day, only that somebody did, so
+  /// `excusedBy` is 0 for an excused day: no person has that id, and the row's own
+  /// reading of an excused day is "there is an id", which is all the app asks.
+  TimesheetDay? toTimesheetDay(int employeeId) {
+    final status = this.status;
+    if (status == null) return null;
+    return TimesheetDay(
+      employeeId: employeeId,
+      workDate: date,
+      status: status,
+      firstCheck: _moment(firstCheck, firstCheckNextDay),
+      lastCheck: _moment(lastCheck, lastCheckNextDay),
+      checkCount: checkCount,
+      workedMinutes: workedMinutes,
+      lateMinutes: lateMinutes,
+      earlyMinutes: earlyMinutes,
+      latePenalty: latePenalty,
+      earlyPenalty: earlyPenalty,
+      attendancePenalty: attendancePenalty,
+      isFinal: isFinal,
+      excusedBy: excused ? 0 : null,
+      excuseReason: excuseReason,
+    );
+  }
+
+  /// "08:03" on [date], or on the day after it.
+  DateTime? _moment(String? clock, bool nextDay) {
+    final time = ClockTime.tryParse(clock);
+    if (time == null) return null;
+    return time.on(
+      DateTime(date.year, date.month, date.day + (nextDay ? 1 : 0)),
+    );
+  }
+}
+
+/// One person's row of the month's grid: who they are and a cell for each day.
+class SheetPerson {
+  SheetPerson({
+    required this.employeeId,
+    required this.employeeCode,
+    required this.fullName,
+    required this.cells,
+    this.position,
+    this.groupName,
+  }) : _byDay = {for (final cell in cells) cell.date.day: cell};
+
+  factory SheetPerson.fromJson(Map<String, dynamic> json) => SheetPerson(
+    employeeId: asInt(json['employee_id']),
+    employeeCode: asString(json['employee_code']),
+    fullName: asString(json['full_name']),
+    position: asStringOrNull(json['position']),
+    groupName: asStringOrNull(json['group_name']),
+    cells: asObjectList(json['cells']).map(SheetCell.fromJson).toList(),
+  );
+
+  final int employeeId;
+  final String employeeCode;
+  final String fullName;
+  final String? position;
+
+  /// The work group, as the page names it ("BIM"), or null.
+  final String? groupName;
+
+  /// A cell for every day of the month, in order.
+  final List<SheetCell> cells;
+
+  final Map<int, SheetCell> _byDay;
+
+  /// The person's cell for [day], or null when it is not in this month.
+  SheetCell? cellOn(DateTime day) {
+    final cell = _byDay[day.day];
+    if (cell == null ||
+        cell.date.month != day.month ||
+        cell.date.year != day.year) {
+      return null;
+    }
+    return cell;
+  }
+}
+
+/// The hours a policy asks for: "08:00" to "17:30".
+class PolicyHours {
+  const PolicyHours({required this.start, required this.end});
+
+  factory PolicyHours.fromJson(Map<String, dynamic> json) => PolicyHours(
+    start: asString(json['start_time']),
+    end: asString(json['end_time']),
+  );
+
+  final String start;
+  final String end;
+
+  /// "08:00 - 17:30", with the plain hyphen the boards' en dash became (3.2.2).
+  String get text => '$start - $end';
+
+  @override
+  bool operator ==(Object other) =>
+      other is PolicyHours && other.start == start && other.end == end;
+
+  @override
+  int get hashCode => Object.hash(start, end);
+}
+
+/// `GET /reports/monthly` for the whole company: the grid the admin page draws, one
+/// row for each person and one cell for each day.
+///
+/// The people are everybody who works there now and anybody who has a closed day in
+/// the month, in the order the page lists them (group, then name). The server decides
+/// all of it; this keeps what the by-day list and its detail read.
+class CompanyMonth {
+  const CompanyMonth({
+    required this.month,
+    required this.today,
+    required this.people,
+    required this.hours,
+  });
+
+  factory CompanyMonth.fromJson(Map<String, dynamic> json) {
+    final year = asInt(json['year']);
+    final month = asInt(json['month']);
+    final policies = asObject(json['policies']);
+    // The business day, from the server's own clock: the page's "today". An answer
+    // without it (the server always sends it) is read as the phone's date, so that
+    // the page still has a today and no day is taken for one to come.
+    final sent = LocalTime.parse(json['today']);
+    final now = DateTime.now();
+    return CompanyMonth(
+      month: DateTime(year, month),
+      today: sent == null
+          ? DateTime(now.year, now.month, now.day)
+          : DateTime(sent.year, sent.month, sent.day),
+      people: asObjectList(json['rows']).map(SheetPerson.fromJson).toList(),
+      hours: {
+        for (final entry in policies.entries)
+          if (int.tryParse(entry.key) != null && entry.value is Map)
+            int.parse(entry.key): PolicyHours.fromJson(
+              (entry.value as Map).cast<String, dynamic>(),
+            ),
+      },
+    );
+  }
+
+  /// The first day of the month.
+  final DateTime month;
+
+  /// The business day, as the server counts it: before the policy's day boundary a
+  /// check still belongs to the day before.
+  final DateTime today;
+  final List<SheetPerson> people;
+
+  /// The hours of each policy the month's cells refer to, by policy id.
+  final Map<int, PolicyHours> hours;
+
+  /// The number of days in the month.
+  int get daysInMonth => DateTime(month.year, month.month + 1, 0).day;
+}

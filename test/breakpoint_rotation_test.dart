@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter_application_1/api/api.dart';
 import 'package:flutter_application_1/pages/employee_list_page.dart';
+import 'package:flutter_application_1/pages/staff/staff_profile.dart';
 import 'package:flutter_application_1/theme/app_theme.dart';
 import 'package:flutter_application_1/widgets/widgets.dart';
 
@@ -53,16 +54,16 @@ String _rosterBody({int count = 50, int total = 50}) => jsonEncode({
   'offset': 0,
 });
 
-/// Cards the user can actually see, not cards that exist in the tree.
+/// Rows the user can actually see, not rows that exist in the tree.
 ///
 /// A `ListView` keeps a cacheExtent of built-but-off-screen children, so
 /// counting finders reports a healthy roster while the window shows nothing.
 /// Only an intersection with the viewport rect distinguishes the two, and that
-/// distinction is the whole bug.
+/// distinction is the whole bug. A row is found by its "chức vụ · mã" line.
 int _visibleCards(WidgetTester tester) {
   final screen = Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
   var seen = 0;
-  for (final element in find.textContaining('Mã: NV').evaluate()) {
+  for (final element in find.textContaining(' · NV').evaluate()) {
     final box = element.renderObject as RenderBox?;
     if (box == null || !box.hasSize || !box.attached) continue;
     final rect = box.localToGlobal(Offset.zero) & box.size;
@@ -71,10 +72,11 @@ int _visibleCards(WidgetTester tester) {
   return seen;
 }
 
-/// Two-column mode is the only thing that emits [IntrinsicHeight] on this page
-/// -- see `_cardPairs` -- so its presence is a direct read of the layout taken.
+/// Two-column mode is the only thing that draws a [StaffProfile] on this page: it
+/// is the column beside the list, and a phone opens it as a page of its own. So
+/// its presence is a direct read of the layout taken.
 bool _isTwoColumn(WidgetTester tester) =>
-    find.byType(IntrinsicHeight).evaluate().isNotEmpty;
+    find.byType(StaffProfile).evaluate().isNotEmpty;
 
 Widget _harness() => MaterialApp(
   theme: AppTheme.build(),

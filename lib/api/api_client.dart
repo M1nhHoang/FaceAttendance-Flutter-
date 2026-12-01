@@ -109,12 +109,16 @@ class ApiClient {
     signalUnauthorized: _signalsSignOut(station: station),
   );
 
+  /// [wait] replaces [timeout] for a route that does slow work before it answers:
+  /// the report exports build a workbook and hand it to a mail server, which may
+  /// take its own 30 seconds (`services/mailer.py`).
   Future<ApiEnvelope> post(
     String path, {
     Map<String, dynamic>? body,
     Map<String, dynamic>? query,
     bool station = false,
     bool signalUnauthorized = true,
+    Duration? wait,
   }) => _send(
     () => _http
         .post(
@@ -122,7 +126,7 @@ class ApiClient {
           headers: _headers(station: station, json: true),
           body: jsonEncode(body ?? const {}),
         )
-        .timeout(timeout),
+        .timeout(wait ?? timeout),
     signalUnauthorized:
         signalUnauthorized && _signalsSignOut(station: station),
   );

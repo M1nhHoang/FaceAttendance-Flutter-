@@ -1,6 +1,8 @@
 import '../api_client.dart';
+import '../employee_scope.dart';
 import '../local_time.dart';
-import '../models/enums.dart';
+import '../models/company_month.dart';
+import '../models/timesheet.dart';
 
 /// What came back from an export: where the server actually sent it.
 ///
@@ -50,6 +52,53 @@ class ReportEndpoints {
 
   final ApiClient _client;
 
+  /// How long a mailed export may take to answer. The server builds the workbook and
+  /// then waits on the mail server, which it gives 30 seconds (`services/mailer.py`):
+  /// the 15 of an ordinary request would call a slow but successful send a failure,
+  /// and somebody who tries again gets the file twice.
+  static const Duration mailWait = Duration(seconds: 45);
+
+  /// One person's month as the admin page's grid reads it: the counts of late and
+  /// early days, and for every day its credit and whether it is a day off.
+  ///
+  /// The same call the page makes (`/reports/monthly?month=&employee_id=`), so a
+  /// figure read here is the figure the page shows. An ordinary employee is answered
+  /// for themselves; [scope] is for a caller who may name someone else.
+  Future<MonthSheet> monthSheet({
+    EmployeeScope scope = EmployeeScope.me,
+    required DateTime month,
+  }) async {
+    final envelope = await _client.get(
+      '/reports/monthly',
+      query: {
+        'month': LocalTime.formatMonth(month),
+        'employee_id': scope.queryValue,
+      },
+    );
+    return MonthSheet.fromJson(envelope.object);
+  }
+
+  /// The whole company's month as the admin page's grid reads it: a row for each
+  /// person and a cell for each day, with the people the day has no row for in it
+  /// too.
+  ///
+  /// The same call the page makes on its first screen
+  /// (`/reports/monthly?month=&employee_id=all`), so what a list of one day shows is
+  /// what the page's column for that day shows. `employee_id=all` is required: left
+  /// off, the server scopes the answer to the caller and the grid is one row, the
+  /// admin's own. HR, admin and managers only; the server answers 403 to anybody
+  /// else.
+  Future<CompanyMonth> companyMonth({required DateTime month}) async {
+    final envelope = await _client.get(
+      '/reports/monthly',
+      query: {
+        'month': LocalTime.formatMonth(month),
+        'employee_id': EmployeeScope.everyone.queryValue,
+      },
+    );
+    return CompanyMonth.fromJson(envelope.object);
+  }
+
   /// The month grid: one row per person, one column per day.
   Future<ExportResult> emailMonthly({
     required DateTime month,
@@ -65,6 +114,7 @@ class ReportEndpoints {
         if (employeeId != null) 'employee_id': employeeId,
         if (employeeIds != null) 'employee_ids': employeeIds,
       },
+      wait: mailWait,
     );
     return ExportResult.fromJson(envelope.object);
   }
@@ -84,6 +134,7 @@ class ReportEndpoints {
         if (employeeId != null) 'employee_id': employeeId,
         if (employeeIds != null) 'employee_ids': employeeIds,
       },
+      wait: mailWait,
     );
     return ExportResult.fromJson(envelope.object);
   }
@@ -92,10 +143,15 @@ class ReportEndpoints {
   ///
   /// The period fields are `date_from`/`date_to` and not `from`/`to`, because
   /// `to` is the recipient on every one of these routes.
+  ///
+  /// [kind] narrows the days to one axis, in the route's own words: `late`, `early`
+  /// and `missing` (the three of `GET /timesheets/violations`), and `absent` and
+  /// `missing_check`, the two halves of `missing` that the chips "Vắng" and "Thiếu
+  /// giờ ra" tell apart (`services/violations_sheet.py`, slice S6).
   Future<ExportResult> emailViolations({
     required DateTime from,
     required DateTime to,
-    ViolationKind? kind,
+    String? kind,
     String? recipient,
     int? employeeId,
     List<int>? employeeIds,
@@ -105,11 +161,12 @@ class ReportEndpoints {
       body: {
         'date_from': LocalTime.formatDate(from),
         'date_to': LocalTime.formatDate(to),
-        if (kind != null) 'kind': kind.wire,
+        if (kind != null) 'kind': kind,
         if (recipient != null && recipient.isNotEmpty) 'to': recipient,
         if (employeeId != null) 'employee_id': employeeId,
         if (employeeIds != null) 'employee_ids': employeeIds,
       },
+      wait: mailWait,
     );
     return ExportResult.fromJson(envelope.object);
   }

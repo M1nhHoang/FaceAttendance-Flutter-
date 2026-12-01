@@ -7,6 +7,7 @@ import 'config/remembered_login.dart';
 import 'login_page/login_page.dart';
 import 'pages/home_page.dart';
 import 'shell/app_shell.dart';
+import 'theme/app_system_bars.dart';
 import 'theme/app_theme.dart';
 import 'utils/app_logger.dart';
 import 'utils/route_observer.dart';
@@ -54,6 +55,10 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // The app under the system navigation bar on every Android, as Android 15 and
+  // later draw it anyway. The bar's colour comes from `appBuilder`.
+  AppSystemBars.apply();
+
   // Push is the only part of startup that depends on a third party, and it is
   // the one part attendance can do without: check-in, the timesheet and every
   // report go to our own server. So a failure here is logged and stepped over.
@@ -99,16 +104,28 @@ class MyApp extends StatelessWidget {
         '/login': (context) => const LoginPage(),
         '/home': (context) => const AppShell(),
       },
-      // The clock readout and the nav labels are drawn at a fixed size and
-      // clip past about 1.3x. Capped rather than disabled: someone who needs
-      // larger text still gets it, up to the point where the layout breaks.
-      builder: (context, child) => MediaQuery.withClampedTextScaling(
-        maxScaleFactor: 1.3,
-        child: child ?? const SizedBox.shrink(),
-      ),
+      builder: appBuilder,
       debugShowCheckedModeBanner: false,
     );
   }
+}
+
+/// What every screen of the app is drawn inside.
+///
+/// The style of the system navigation bar is asked for here, around every route,
+/// and not once at start: `MaterialApp` asks for a black bar each time it builds
+/// its theme, and the sign-in page has no style of its own to put in its place
+/// (black on the Android 13 emulator until slice S11; decision D145).
+Widget appBuilder(BuildContext context, Widget? child) {
+  return AppSystemBars.region(
+    // The clock readout and the nav labels are drawn at a fixed size and
+    // clip past about 1.3x. Capped rather than disabled: someone who needs
+    // larger text still gets it, up to the point where the layout breaks.
+    child: MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: child ?? const SizedBox.shrink(),
+    ),
+  );
 }
 
 /// Decides which screen the app opens on.

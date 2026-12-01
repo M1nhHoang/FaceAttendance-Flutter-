@@ -26,6 +26,24 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   @override
+  void initState() {
+    super.initState();
+    // The shell keeps this tab alive and builds it once, so a change of the person
+    // made elsewhere (the staff tab edits its own signed-in person) has to be heard.
+    Session.instance.addListener(_onSessionChanged);
+  }
+
+  @override
+  void dispose() {
+    Session.instance.removeListener(_onSessionChanged);
+    super.dispose();
+  }
+
+  void _onSessionChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
     final me = Session.instance.employee;
     final role = Session.instance.role;

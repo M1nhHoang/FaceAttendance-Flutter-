@@ -43,5 +43,13 @@
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
         </intent>
+        <!-- "Mở bản đồ" in the day panel opens an https address in another
+             app through url_launcher. From Android 11 an app sees only the
+             apps it declares a query for, and url_launcher's README asks for
+             an entry per scheme (its canLaunchUrl says false without one). -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
+        </intent>
     </queries>
 </manifest>

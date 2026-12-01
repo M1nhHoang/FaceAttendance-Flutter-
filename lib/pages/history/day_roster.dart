@@ -1,0 +1,243 @@
+import '../../api/api.dart';
+import 'day_facts.dart';
+import 'name_search.dart';
+
+/// One person on the day the list is about: who they are, and what the day held for
+/// them, read the way the admin web page reads a cell of its grid.
+class PersonDay {
+  PersonDay({
+    required this.person,
+    required this.cell,
+    required this.facts,
+    required this.order,
+  });
+
+  final SheetPerson person;
+
+  /// The grid's cell for the person and the day.
+  final SheetCell cell;
+
+  /// What the cell says, as [DayFacts] reads a day for the employee's own calendar:
+  /// the same tile colour, the same words, the same "?" and "…".
+  final DayFacts facts;
+
+  /// Where the person stands in the grid, which orders those with nothing to order
+  /// them by.
+  final int order;
+
+  int get employeeId => person.employeeId;
+  String get name => person.fullName;
+
+  /// "BIM", or null for a person with no group.
+  String? get group => person.groupName;
+
+  /// "Nhóm BIM", the line under the name, or null: a line with no value is left out
+  /// (3.2.1).
+  String? get groupLine {
+    final name = group?.trim();
+    return name == null || name.isEmpty ? null : 'Nhóm $name';
+  }
+
+  /// The sentence a screen reader says for the line.
+  String get readOut {
+    final line = groupLine;
+    return [name, ?line, facts.description].join(', ');
+  }
+
+  /// The time of arrival, "07:38", or null for a person who has not arrived or was
+  /// absent.
+  String? get arrivalText => facts.arrival?.hm;
+
+  /// The time of departure, "17:30"; "?" for a day that is over and has none; null
+  /// while the day is open, when nothing is a departure yet, and for a person who has
+  /// no arrival to depart from.
+  String? get departureText => switch (facts.departureState) {
+    DepartureState.known => facts.departure!.hm,
+    DepartureState.unknown => '?',
+    _ => null,
+  };
+
+  /// What stands where the times would, for a person who was not there and has a
+  /// word for it: "Vắng", or "Nghỉ phép" when somebody excused the day. Null for
+  /// everybody else, including the person who has simply not checked in yet.
+  String? get statusText {
+    if (facts.arrival != null || !facts.isAbsent) return null;
+    return facts.isExcused ? facts.leaveLabel : 'Vắng';
+  }
+
+  /// The policy hours that cover the person on the day, when the month says them.
+  PolicyHours? hoursIn(CompanyMonth month) {
+    final id = cell.policyId;
+    return id == null ? null : month.hours[id];
+  }
+}
+
+/// The chips above the day list, in the order they stand (decision D13).
+///
+/// "Tất cả" and the five that read a verdict are the same on every day; the two that
+/// are about a day not over (a departure that is not there yet, a person who has not
+/// checked in) only ever have people on today. The list shows each one that has
+/// anybody to show, so the set of a past day and the set of today are what D13 says
+/// without the page having to know which is which, and an odd day (one the closing
+/// job has not reached, or one a manual check closed early) still reaches everybody.
+enum DayFilter {
+  all('Tất cả'),
+
+  /// Arrived, and the day is not over: no departure to show yet.
+  openDeparture('Chưa có giờ ra'),
+  late('Đi trễ'),
+  early('Về sớm'),
+  missing('Thiếu giờ ra'),
+  absent('Vắng'),
+
+  /// A day the server was told to excuse, whole or half.
+  leave('Nghỉ phép'),
+
+  /// A working day with no check at all yet.
+  notChecked('Chưa chấm công');
+
+  const DayFilter(this.label);
+
+  final String label;
+
+  bool matches(PersonDay day) {
+    final facts = day.facts;
+    return switch (this) {
+      DayFilter.all => true,
+      DayFilter.openDeparture => facts.departureState == DepartureState.open,
+      DayFilter.late => facts.flaggedLate,
+      DayFilter.early => facts.flaggedEarly,
+      DayFilter.missing => facts.flaggedMissing,
+      // A person on leave is not absent: "Nghỉ phép" says so, and the count of
+      // the absent is of the people the day is held against.
+      DayFilter.absent => facts.isFinal && facts.isAbsent && !facts.isExcused,
+      DayFilter.leave => facts.isExcused,
+      DayFilter.notChecked => !facts.hasRow && !facts.isDayOff,
+    };
+  }
+}
+
+/// A chip: what it asks, what it says, and how many people it would leave.
+class DayChipSpec {
+  const DayChipSpec(this.filter, this.count);
+
+  final DayFilter filter;
+  final int count;
+
+  String get label => filter.label;
+}
+
+/// Everybody a day lists, and what the controls above the list do with them.
+///
+/// Built from the month's grid for one date. The server's cells say what each person
+/// did; this decides only who is listed, in what order, and how the chips and the
+/// search narrow them. Nothing here works out a verdict.
+class DayRoster {
+  DayRoster._(this.date, this.today, this.people, this.dayOff);
+
+  /// The list for [date] out of [month].
+  ///
+  /// Who is listed: everyone the server has a row for on that day (they came, or
+  /// they were judged absent), and, on today, everyone who is expected and has not
+  /// checked in yet. A past day lists no one the server has no row for: they were
+  /// not employed, or the day was not theirs to work, and "Chưa chấm công" on a day
+  /// that is over would be a claim about somebody who was never owed it. Admin
+  /// accounts are not in the grid at all.
+  ///
+  /// The order is the one the day's workbook has: by the time of arrival, the
+  /// earliest first, and those with no arrival after them in the order of the grid
+  /// (group, then name).
+  factory DayRoster.of(CompanyMonth month, DateTime date) {
+    final day = dateOnly(date);
+    final today = dateOnly(month.today);
+    final people = <PersonDay>[];
+    for (var i = 0; i < month.people.length; i++) {
+      final person = month.people[i];
+      final cell = person.cellOn(day);
+      if (cell == null) continue;
+      final row = cell.toTimesheetDay(person.employeeId);
+      final listed = row != null || (day == today && !cell.dayOff);
+      if (!listed) continue;
+      people.add(
+        PersonDay(
+          person: person,
+          cell: cell,
+          facts: DayFacts(
+            date: day,
+            today: today,
+            row: row,
+            sheet: cell.toSheetDay(),
+            hours: month.hours[cell.policyId],
+          ),
+          order: i,
+        ),
+      );
+    }
+    people.sort((a, b) {
+      final first = a.facts.row?.firstCheck;
+      final other = b.facts.row?.firstCheck;
+      if (first != null && other != null) {
+        final byTime = first.compareTo(other);
+        if (byTime != 0) return byTime;
+      } else if (first != null) {
+        return -1;
+      } else if (other != null) {
+        return 1;
+      }
+      return a.order.compareTo(b.order);
+    });
+    // A day nobody is expected on, which is what makes an empty list "Ngày nghỉ" and
+    // not "Không có dữ liệu".
+    final dayOff =
+        month.people.isNotEmpty &&
+        month.people.every((person) => person.cellOn(day)?.dayOff ?? false);
+    return DayRoster._(day, today, List.unmodifiable(people), dayOff);
+  }
+
+  final DateTime date;
+  final DateTime today;
+
+  /// Everybody the day lists, before any chip or search.
+  final List<PersonDay> people;
+
+  /// The day is a day off for every person the month has.
+  final bool dayOff;
+
+  bool get isToday => date == today;
+
+  /// Every chip that has somebody under it, with how many, "Tất cả" first and always.
+  /// The counts are the day's, and a search does not change them.
+  List<DayChipSpec> get chips => [
+    for (final filter in DayFilter.values)
+      if (filter == DayFilter.all || _count(filter) > 0)
+        DayChipSpec(filter, _count(filter)),
+  ];
+
+  int _count(DayFilter filter) =>
+      people.where((person) => filter.matches(person)).length;
+
+  /// The people a chip and a search leave, in the list's order.
+  List<PersonDay> visible(DayFilter filter, String query) {
+    final words = searchWords(query);
+    return [
+      for (final person in people)
+        if (filter.matches(person) &&
+            matchesWords(words, person.name, person.person.employeeCode))
+          person,
+    ];
+  }
+
+  /// "08:00 - 17:30" when everyone in [shown] works the same hours that day, and
+  /// null otherwise: with two groups on different hours there is no one answer, and a
+  /// line with no value is left out (3.2.1).
+  String? hoursText(CompanyMonth month, List<PersonDay> shown) {
+    PolicyHours? common;
+    for (final person in shown) {
+      final hours = person.hoursIn(month);
+      if (hours == null) continue;
+      if (common != null && common != hours) return null;
+      common = hours;
+    }
+    return common?.text;
+  }
+}

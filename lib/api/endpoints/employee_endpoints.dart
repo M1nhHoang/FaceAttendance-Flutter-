@@ -100,6 +100,12 @@ class EmployeeEndpoints {
   ///
   /// There is no self-service password change for an ordinary employee: this route
   /// requires HR or admin, so that screen must be reached through them.
+  ///
+  /// A null field is left out of the request and the server leaves it as it is,
+  /// which is how a profile is edited a field at a time. That makes "no group"
+  /// something a null [groupId] cannot say, so [clearGroup] sends `group_id: null`
+  /// explicitly: the person is taken out of their group and the default policy
+  /// governs them again. [groupId] wins over it if both are given.
   Future<Employee> update(
     int employeeId, {
     String? fullName,
@@ -108,6 +114,7 @@ class EmployeeEndpoints {
     String? position,
     String? team,
     int? groupId,
+    bool clearGroup = false,
     Role? role,
     String? password,
   }) async {
@@ -119,7 +126,10 @@ class EmployeeEndpoints {
         if (phone != null) 'phone': phone,
         if (position != null) 'position': position,
         if (team != null) 'team': team,
-        if (groupId != null) 'group_id': groupId,
+        if (groupId != null)
+          'group_id': groupId
+        else if (clearGroup)
+          'group_id': null,
         if (role != null) 'role': role.wire,
         if (password != null && password.isNotEmpty) 'password': password,
       },

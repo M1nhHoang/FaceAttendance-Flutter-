@@ -80,7 +80,7 @@ enum CheckSource {
 /// would have to erase one of them.
 enum DayStatus {
   present('present', 'Có mặt'),
-  missingCheck('missing_check', 'Thiếu lượt chấm'),
+  missingCheck('missing_check', 'Thiếu giờ ra'),
   absent('absent', 'Vắng'),
   dayOff('day_off', 'Ngày nghỉ'),
   unknown('', '');

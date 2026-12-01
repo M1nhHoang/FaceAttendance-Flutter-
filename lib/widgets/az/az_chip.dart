@@ -77,7 +77,7 @@ class AzChip extends StatelessWidget {
   }
 }
 
-/// A label/value pair for a summary strip — "Đi muộn / 3 lần".
+/// A label/value pair for a summary strip — "Đi trễ / 3 lần".
 class AzStat extends StatelessWidget {
   const AzStat({
     super.key,

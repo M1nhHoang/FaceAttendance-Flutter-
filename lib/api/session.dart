@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models/employee.dart';
@@ -16,7 +17,12 @@ import 'models/enums.dart';
 /// [role] here decides what the UI OFFERS. It never decides what is allowed: the
 /// server re-reads `employees.role` from the database on every request, so hiding
 /// a button is a courtesy and forging one changes nothing.
-class Session {
+///
+/// It tells those who listen when the person changes (a sign-in, an edit of the
+/// signed-in person's own details from another tab, a sign-out), so that a screen
+/// that was built before can say the new name: the tabs are kept alive by the
+/// shell and are not built again.
+class Session extends ChangeNotifier {
   Session._();
 
   static final Session instance = Session._();
@@ -64,11 +70,13 @@ class Session {
         await prefs.remove(_employeeKey);
       }
     }
+    notifyListeners();
   }
 
   Future<void> save(String token, Employee employee) async {
     _token = token;
     _employee = employee;
+    notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_tokenKey, token);
     await prefs.setString(_employeeKey, jsonEncode(employee.toJson()));
@@ -78,6 +86,7 @@ class Session {
   /// a profile edit.
   Future<void> updateEmployee(Employee employee) async {
     _employee = employee;
+    notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_employeeKey, jsonEncode(employee.toJson()));
   }
@@ -85,6 +94,7 @@ class Session {
   Future<void> clear() async {
     _token = null;
     _employee = null;
+    notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_tokenKey);
     await prefs.remove(_employeeKey);

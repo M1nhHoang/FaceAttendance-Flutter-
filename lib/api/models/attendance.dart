@@ -41,6 +41,33 @@ class TimeCheck {
   final double? latitude;
   final double? longitude;
 
+  /// How far off the coordinates may be, in metres: the "± 12m" the web page prints
+  /// after them. Null on a check with no coordinates, and on one from an app build
+  /// that did not report it.
+  final double? locationAccuracy;
+
+  /// The phone said the fix came from a mock-location provider. Three-valued on
+  /// purpose, as on the web page: only an explicit true is worth flagging, and a
+  /// null (an older build, or no coordinates) says nothing either way.
+  final bool? locationMocked;
+
+  /// What the kiosk is called ("Máy chấm công tầng 3"), for a check it recorded.
+  /// Null for a phone or a manual check, which have no device, and for a device
+  /// nobody gave a label.
+  final String? deviceLabel;
+
+  /// Where the kiosk stands ("Tầng 1, sảnh chính"), for a check it recorded: the
+  /// line the web page prints under the machine's name. Null for a phone or a
+  /// manual check, and for a device nobody gave a placement.
+  final String? deviceLocation;
+
+  /// What the person who entered a manual check wrote about it. The server sends it
+  /// to HR and admin only: an employee reading their own day never gets it.
+  final String? note;
+
+  /// Who entered a manual check, by name. HR and admin only, like [note].
+  final String? createdByName;
+
   const TimeCheck({
     required this.id,
     required this.loggedAt,
@@ -52,6 +79,12 @@ class TimeCheck {
     this.hasFrame = false,
     this.latitude,
     this.longitude,
+    this.locationAccuracy,
+    this.locationMocked,
+    this.deviceLabel,
+    this.deviceLocation,
+    this.note,
+    this.createdByName,
   });
 
   factory TimeCheck.fromJson(Map<String, dynamic> json) => TimeCheck(
@@ -65,6 +98,16 @@ class TimeCheck {
     hasFrame: asBool(json['has_frame']),
     latitude: asDoubleOrNull(json['latitude']),
     longitude: asDoubleOrNull(json['longitude']),
+    locationAccuracy: asDoubleOrNull(json['location_accuracy']),
+    // Not `asBool`: that turns a missing value into false, and false and "not
+    // reported" are different answers.
+    locationMocked: json['location_mocked'] is bool
+        ? json['location_mocked'] as bool
+        : null,
+    deviceLabel: asStringOrNull(json['device_label']),
+    deviceLocation: asStringOrNull(json['device_location']),
+    note: asStringOrNull(json['note']),
+    createdByName: asStringOrNull(json['created_by_name']),
   );
 
   bool get hasCoordinates => latitude != null && longitude != null;

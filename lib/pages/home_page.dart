@@ -6,13 +6,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
-import 'package:geocoding/geocoding.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../api/api.dart';
+import '../services/check_location.dart';
 import '../utils/camera_frame.dart';
 import '../utils/camera_input.dart';
 import '../utils/camera_lifecycle.dart';
@@ -170,7 +169,6 @@ class _MyHomePageState extends State<MyHomePage>
   int _frameSkipCounter = 0;
   bool _hasFaceDetected = false;
   static const int _frameSkipLimit = 2;
-  Timer? _locationTimer;
   Timer? _sweepTimer;
 
   /// How often the detector looks. This is how quickly the screen can notice
@@ -210,8 +208,31 @@ class _MyHomePageState extends State<MyHomePage>
   int _failedInARow = 0;
   static const int _faultAfterFailures = 3;
 
-  Position? _initialPosition;
-  String? _initialAddress;
+  /// Followed for as long as this screen is open; see `check_location.dart`.
+  ///
+  /// The wait cooldown is longer than on the employee screen. A kiosk is
+  /// usually indoors and uploads for every person in the queue, so once a wait
+  /// for a fix has come back empty it should not try again for a while; the
+  /// stream keeps running and its next fresh fix is used as soon as it comes.
+  late final CheckLocation _location = CheckLocation(
+    waitCooldown: const Duration(minutes: 5),
+    onFix: _addressLookup.offer,
+  );
+
+  /// The address of the unit, looked up from the fixes above.
+  late final CheckAddress _addressLookup = CheckAddress(
+    onChanged: (address) {
+      if (!mounted) return;
+      setState(() => _stationAddress = address ?? 'Không xác định');
+    },
+  );
+
+  /// What the footer and each confirmation card show as the place.
+  String? _stationAddress;
+
+  /// Another route covers the kiosk, so the location stays paused even if the
+  /// app goes to the background and comes back.
+  bool _covered = false;
 
   /// The faces close enough to be somebody at the terminal. Only these are
   /// bracketed and only these count as presence -- see [_isSubject].
@@ -361,11 +382,12 @@ class _MyHomePageState extends State<MyHomePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _initLocationOnce();
-    _requestPermissions().then((_) => initializeCamera());
-
-    _locationTimer = Timer.periodic(const Duration(minutes: 60), (timer) {
-      _initLocationOnce();
+    // The location follows the permission request rather than racing it, so
+    // nobody is shown two location dialogs at once.
+    _requestPermissions().then((_) {
+      if (!mounted) return;
+      initializeCamera();
+      _startLocation();
     });
 
     // Retracting a confirmation must not depend on a frame arriving to do it.
@@ -393,20 +415,48 @@ class _MyHomePageState extends State<MyHomePage>
     routeObserver.unsubscribe(this);
     WidgetsBinding.instance.removeObserver(this);
 
-    // Stop the stream before disposing the controller: disposing one that is
-    // still streaming throws on Android.
-    stopCameraStream();
-    cameraController?.dispose();
-    cameraController = null;
-    isCameraDisposed = true;
+    // The camera is released by CameraLifecycle.dispose, queued behind any
+    // camera operation still in flight. When a station save has pushed a new
+    // kiosk over this one, that kiosk's open has already taken the camera from
+    // this screen, and the release finds nothing left to close.
 
     _faceDetector.close();
-    _locationTimer?.cancel();
+    _location.dispose();
+    _addressLookup.close();
     _sweepTimer?.cancel();
     // Each card holds a decoded frame; the engine will not collect those for us.
     _clearAnnouncements();
     flutterTts.stop();
     super.dispose();
+  }
+
+  /// The location is followed only while the kiosk is in front: paused with
+  /// the camera when the app goes to the background or the setup screen covers
+  /// it, and started again when it comes back.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    _location.appInactive = state == AppLifecycleState.inactive;
+    if (state == AppLifecycleState.resumed) {
+      if (!_covered) _location.resume();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _location.pause();
+    }
+  }
+
+  @override
+  void didPushNext() {
+    super.didPushNext();
+    _covered = true;
+    _location.pause();
+  }
+
+  @override
+  void didPopNext() {
+    super.didPopNext();
+    _covered = false;
+    _location.resume();
   }
 
   /// Re-open the camera when the kiosk comes back to the front.
@@ -417,11 +467,13 @@ class _MyHomePageState extends State<MyHomePage>
   /// to it.
   Future<void> _requestPermissions() async {
     var cameraStatus = await Permission.camera.request();
-    var locationStatus = await Permission.locationWhenInUse.request();
+    // Not requested when approximate or precise location is already granted:
+    // on Android 12+ a request over approximate-only permission shows the
+    // "change to precise?" dialog at every opening of this screen.
+    await requestLocationPermissionIfNeeded();
     var storageStatus = await Permission.storage.request();
     if (kDebugMode) {
       print("Camera permission: $cameraStatus");
-      print("Location permission: $locationStatus");
       print("Storage permission: $storageStatus");
     }
   }
@@ -442,17 +494,23 @@ class _MyHomePageState extends State<MyHomePage>
   /// precapture from firing anything on a unit that has a lamp. Both are
   /// best-effort: a fixed-focus front camera refuses the first, and refusing it
   /// is harmless -- there was no hunt to skip.
+  ///
+  /// Each call is bounded: this runs inside the camera's open operation, and a
+  /// reply that never comes (the plugin's preview refresh returns without
+  /// replying when it has no session) would hold up every camera operation
+  /// behind it.
   @override
   Future<void> afterCameraOpened() async {
     final controller = cameraController;
     if (controller == null) return;
+    const limit = Duration(seconds: 3);
     try {
-      await controller.setFlashMode(FlashMode.off);
+      await controller.setFlashMode(FlashMode.off).timeout(limit);
     } catch (e) {
       if (kDebugMode) print("Could not disable flash: $e");
     }
     try {
-      await controller.setFocusMode(FocusMode.locked);
+      await controller.setFocusMode(FocusMode.locked).timeout(limit);
     } catch (e) {
       if (kDebugMode) print("Could not lock focus: $e");
     }
@@ -479,6 +537,10 @@ class _MyHomePageState extends State<MyHomePage>
     }
     _lastDetectionTime = now;
 
+    // Whether THIS frame took the right to upload. Only that frame gives it
+    // back; a frame that returns early must not clear the flag while an earlier
+    // frame's upload is still waiting for a fix or the server.
+    var claimed = false;
     try {
       final frameRotation = uprightRotation(cameraController!.description);
       final inputImage = inputImageFromCamera(image, frameRotation);
@@ -546,7 +608,11 @@ class _MyHomePageState extends State<MyHomePage>
       // and only the server can give it. That second case is what lets the
       // confirmation be retracted from real evidence instead of from a timer.
       if (faces.isEmpty && _announced.isEmpty) return;
-      if (_shouldHoldOff) return;
+      // Claimed before the encode below is awaited, not after: another frame
+      // could otherwise pass this check while this one is still encoding.
+      if (_shouldHoldOff || _isSending) return;
+      _isSending = true;
+      claimed = true;
 
       // Encoded from THIS frame rather than captured anew. See
       // `encodePreviewFrame`: a still capture is what paints the preview red.
@@ -554,7 +620,6 @@ class _MyHomePageState extends State<MyHomePage>
       if (jpeg == null || !mounted) return;
 
       _lastPostAt = DateTime.now();
-      _isSending = true;
       await _sendFrame(jpeg);
     } catch (e, st) {
       if (kDebugMode) {
@@ -565,88 +630,17 @@ class _MyHomePageState extends State<MyHomePage>
         _hasFaceDetected = false;
       });
     } finally {
-      _isSending = false;
+      if (claimed) _isSending = false;
     }
   }
 
-  Future<void> _initLocationOnce() async {
-    try {
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied ||
-            permission == LocationPermission.deniedForever) {
-          throw Exception("Người dùng không cấp quyền vị trí.");
-        }
-      }
-
-      Future<Position> getPositionWithRetry({int retries = 3}) async {
-        for (int i = 0; i < retries; i++) {
-          try {
-            Position? pos = await Geolocator.getLastKnownPosition();
-            if (pos != null) return pos;
-
-            pos = await Geolocator.getCurrentPosition(
-              locationSettings: const LocationSettings(
-                accuracy: LocationAccuracy.low,
-                timeLimit: Duration(seconds: 5),
-              ),
-            );
-            return pos;
-          } catch (_) {}
-          await Future.delayed(const Duration(milliseconds: 500));
-        }
-        throw Exception("Không lấy được vị trí sau $retries lần thử.");
-      }
-
-      Position position = await getPositionWithRetry();
-
-      if (!mounted) return;
-      setState(() {
-        _initialPosition = position;
-      });
-
-      // Reverse geocoding is not awaited: the coordinates are what the check
-      // needs, and the street name is only ever read back to the user.
-      Future<void> fetchAddress(Position pos) async {
-        try {
-          List<Placemark> placemarks = await placemarkFromCoordinates(
-            pos.latitude,
-            pos.longitude,
-          );
-          String address = "Không xác định";
-          if (placemarks.isNotEmpty) {
-            final place = placemarks.first;
-            address = [
-              place.street,
-              place.subLocality,
-              place.locality,
-              place.administrativeArea,
-              place.country,
-            ].where((e) => e != null && e.isNotEmpty).join(', ');
-          }
-          if (!mounted) return;
-          setState(() {
-            _initialAddress = address;
-          });
-          if (kDebugMode) print("Vị trí: $address");
-        } catch (_) {
-          if (!mounted) return;
-          setState(() {
-            _initialAddress = "Không xác định";
-          });
-        }
-      }
-
-      fetchAddress(position);
-    } catch (e) {
-      if (kDebugMode) print("Không lấy được vị trí: $e");
-      if (!mounted) return;
-      setState(() {
-        _initialPosition = null;
-        _initialAddress = "Không xác định";
-      });
+  /// Start following the position, and say "Không xác định" in the footer
+  /// when there is no way to get one, as the screen always has.
+  Future<void> _startLocation() async {
+    await _location.start();
+    if (!mounted) return;
+    if (_location.state != CheckLocationState.ready) {
+      setState(() => _stationAddress ??= 'Không xác định');
     }
   }
 
@@ -820,17 +814,24 @@ class _MyHomePageState extends State<MyHomePage>
   /// the preview flash red -- see `encodePreviewFrame` for the whole story.
   Future<void> _sendFrame(Uint8List jpeg) async {
     try {
-      // Attached when known, omitted when not: the schema takes both coordinates
-      // or neither, and a kiosk indoors often has no fix at all. v1 refused to
-      // send without one, which stopped the door working.
-      if (_initialPosition == null) {
-        await _initLocationOnce();
-      }
+      // Attached when a fresh fix is available, omitted when not: the schema
+      // takes both coordinates or neither, and a kiosk indoors often has no fix
+      // at all. v1 refused to send without one, which stopped the door working.
+      //
+      // The same rule as the employee screen: only a recent, accurate fix, and
+      // a short wait for a new one when there is none. After a wait comes back
+      // empty the kiosk stops waiting for a while (see [_location]), so a unit
+      // that cannot see the sky does not hold up every person in the queue.
+      final fix = await _location.fixForCheck();
+      traceLocation('kiosk check sends: ${fix ?? 'no coordinates'}');
 
       final result = await Api.attendance.stationCheck(
         bytes: jpeg,
-        latitude: _initialPosition?.latitude,
-        longitude: _initialPosition?.longitude,
+        latitude: fix?.latitude,
+        longitude: fix?.longitude,
+        accuracy: fix?.accuracy,
+        locationAge: fix?.age,
+        mocked: fix?.mocked,
       );
 
       if (!mounted) return;
@@ -928,7 +929,7 @@ class _MyHomePageState extends State<MyHomePage>
               code: face.employeeCode,
               time: time,
               kind: kind,
-              address: _initialAddress,
+              address: _stationAddress,
               subjects: {...subjects},
               seenAt: at,
               shownAt: at,
@@ -1420,7 +1421,7 @@ class _MyHomePageState extends State<MyHomePage>
   /// response, so it is on screen before anybody has checked in — which is
   /// exactly when an installer needs to read it off the wall.
   Widget _footer(bool isTablet) {
-    final address = _initialAddress;
+    final address = _stationAddress;
     final device = StationConfig.instance.deviceCode;
     final style = AppText.scaled(
       AppText.meta,
