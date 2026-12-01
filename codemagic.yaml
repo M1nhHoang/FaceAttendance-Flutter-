@@ -69,6 +69,12 @@ workflows:
           # A fixed key makes Apple issue (once) a certificate bound to it, which
           # every later build reuses. Never rotate it: Apple caps distribution
           # certificates per team, and VUIT signs with the same one.
+          #
+          # `set -e` because without it a refused fetch (Apple answers 403 while
+          # the Account Holder has not accepted a new agreement) only prints a
+          # line, and the build runs on to fail minutes later at archive with a
+          # misleading "No Accounts" error.
+          set -e
           keychain initialize
           app-store-connect fetch-signing-files "$BUNDLE_ID" \
             --platform IOS \
