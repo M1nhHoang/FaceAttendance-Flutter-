@@ -29,7 +29,8 @@ publish_to: 'none'
 # 1.0.4 build, and a new name stays uploadable even if 1.0.4 has been released,
 # because a released version takes no more builds. 20 for the build that adds the
 # whole-frame photos and "Mở bản đồ", in case 19 already went to TestFlight.
-version: 1.0.5+20
+# 21 for the ML Kit upgrade that fixes the iOS first-run crash of build 20.
+version: 1.0.5+21
 
 environment:
   sdk: ^3.8.1
@@ -37,7 +38,11 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  google_mlkit_face_detection: 0.10.0
+  # 0.13.2, not 0.10.0: the old one pulled ML Kit 5 on GoogleUtilities 7 while
+  # Firebase (through Swift Package Manager) brings GoogleUtilities 8, and iOS
+  # crashed on the first face detector ever created. Not 0.15+ either: those
+  # need AGP 9, and this app is on AGP 8.9.
+  google_mlkit_face_detection: 0.13.2
   camera: 0.10.5+6
   # Direct only for CameraPlatform.dispose(id): releasing a camera whose
   # initialize() never answered. Pinned to the version camera already locked.
