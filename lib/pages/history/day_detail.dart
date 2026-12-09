@@ -526,10 +526,13 @@ class _PlaceBlock extends StatelessWidget {
   }
 }
 
-/// The lines under a check's time: the machine, then the position, then "Mở bản đồ"
-/// when the check has coordinates ([_MapLink]), then (for HR and admin) what was
-/// written about the check and who wrote it, each on a line of its own. A mocked
-/// position carries the label "Vị trí giả" after it, as the web page does.
+/// The lines under a check's time: the machine, then the position, then how far
+/// from the office a check made outside it was, then "Mở bản đồ" when the check has
+/// coordinates ([_MapLink]), then (for HR and admin) what was written about the
+/// check and who wrote it, each on a line of its own. The labels the web page puts
+/// beside the time follow the position: "Ngoài phạm vi" for a check made outside
+/// the office, "Tắt định vị" for one sent with location refused or switched off,
+/// and "Vị trí giả" for a mocked position.
 class _PlaceLines extends StatelessWidget {
   const _PlaceLines({
     required this.check,
@@ -555,6 +558,12 @@ class _PlaceLines extends StatelessWidget {
     final located = check.hasPlace;
     // Null for a check HR typed in that has no place: no second line at all.
     final line = check.placeLine;
+    final distance = check.distanceLine;
+    final tags = [
+      if (check.isOutside) 'Ngoài phạm vi',
+      if (check.isLocationOff) 'Tắt định vị',
+      if (check.hasMockedPosition) 'Vị trí giả',
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -566,12 +575,21 @@ class _PlaceLines extends StatelessWidget {
             line,
             style: style.copyWith(color: located ? null : AppPalette.warn),
           ),
+        // Under the coordinates and above the link, the web page's order.
+        if (distance != null) Text(distance, style: style),
         // Right under the coordinates, as the web page has it. A kiosk's check
         // prints where the kiosk stands instead of them, and its link opens the
         // coordinates the kiosk sent (decision D147).
         if (check.hasCoordinates) _MapLink(url: check.mapUrl!, style: style),
-        if (check.hasMockedPosition)
-          const AzTag('Vị trí giả', tone: AzTagTone.red, compact: true),
+        if (tags.isNotEmpty)
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final tag in tags)
+                AzTag(tag, tone: AzTagTone.red, compact: true),
+            ],
+          ),
         // What HR wrote, then who entered it: the web page's order for a manual
         // check. Each is a value and not a caption, so it stays a line of its own.
         if (check.noteLine != null) Text(check.noteLine!, style: style),

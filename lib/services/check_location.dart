@@ -40,6 +40,8 @@ import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../api/models/enums.dart' show LocationMissing;
+
 /// Whether the location flow writes its decisions to the log. Off unless the
 /// app is built with `--dart-define=FA_TRACE_LOCATION=true`, so normal builds
 /// log nothing from here. Read with `adb logcat -s flutter`.
@@ -648,6 +650,31 @@ class CheckLocation {
       traceLocation('location state unknown: $error');
       _state = CheckLocationState.serviceOff;
       return false;
+    }
+  }
+
+  /// Why a check is going without a position, asked of the platform at the
+  /// moment the check is sent: permission refused, location switched off, or
+  /// neither (location on, no fix in time).
+  ///
+  /// Read afresh rather than from [state]: a check can be sent from the
+  /// cooldown or after a refused settings dialog without [state] having been
+  /// read again, and the person may have changed either setting since. Null
+  /// when the platform cannot say ("unable to determine", or the call failed),
+  /// so that the server marks nobody on a guess.
+  Future<LocationMissing?> missingReason() async {
+    try {
+      final permission = await _source.checkPermission();
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return LocationMissing.denied;
+      }
+      if (permission == LocationPermission.unableToDetermine) return null;
+      if (!await _source.isServiceEnabled()) return LocationMissing.off;
+      return LocationMissing.noFix;
+    } catch (error) {
+      traceLocation('reason for no position unknown: $error');
+      return null;
     }
   }
 

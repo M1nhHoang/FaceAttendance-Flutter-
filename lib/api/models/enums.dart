@@ -211,3 +211,24 @@ enum PushPlatform {
 
   final String wire;
 }
+
+/// Why a phone check goes without a position: what `location_missing` on
+/// `POST /checks/mobile` carries.
+///
+/// The server marks the first two as "Tắt định vị" for a group with an office,
+/// and not the third: a weak signal indoors is nobody's doing. A check sent with
+/// none of them (an older build) is never marked.
+enum LocationMissing {
+  /// Location permission refused.
+  denied('denied'),
+
+  /// Location switched off on the phone.
+  off('off'),
+
+  /// Location on, but no fix arrived in time.
+  noFix('no_fix');
+
+  const LocationMissing(this.wire);
+
+  final String wire;
+}

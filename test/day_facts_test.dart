@@ -426,6 +426,71 @@ void main() {
     });
   });
 
+  group('where the phone checks were made: the web page corner, chips and words', () {
+    SheetDay marked(String date, {bool outside = false, bool off = false, String note = ''}) =>
+        SheetDay(
+          date: DateTime.parse(date),
+          credit: '1',
+          dayOff: false,
+          outside: outside,
+          locationOff: off,
+          locationNote: note,
+        );
+
+    test('a day with a check outside the office has the mark and the chip, last', () {
+      final day = _facts(
+        _row('2026-11-03', first: '08:09', last: '18:20', late: 9, latePenalty: 'quota'),
+        sheet: marked('2026-11-03', outside: true, note: 'Chấm công ngoài phạm vi công ty'),
+      );
+      expect(day.hasPlaceMark, isTrue);
+      expect(day.isOutside, isTrue);
+      expect(day.isLocationOff, isFalse);
+      expect(day.chips, const [
+        DayChip('Đi trễ 9 phút', DayChipTone.warn),
+        DayChip('Ngoài phạm vi', DayChipTone.bad),
+      ]);
+    });
+
+    test('location switched off has its own chip, after the other', () {
+      final day = _facts(
+        _row('2026-11-04', first: '07:55', last: '17:31'),
+        sheet: marked('2026-11-04', outside: true, off: true),
+      );
+      expect(day.chips, const [
+        DayChip('Ngoài phạm vi', DayChipTone.bad),
+        DayChip('Tắt định vị', DayChipTone.bad),
+      ]);
+    });
+
+    test('a day with neither has no mark and no such chip', () {
+      final day = _facts(
+        _row('2026-11-05', first: '07:55', last: '17:31'),
+        sheet: marked('2026-11-05'),
+      );
+      expect(day.hasPlaceMark, isFalse);
+      expect(day.chips, isEmpty);
+      // And a day the grid did not come with says nothing either.
+      expect(_past(_row('2026-11-05', first: '07:55', last: '17:31')).hasPlaceMark, isFalse);
+    });
+
+    test('a screen reader hears the server sentence after the times', () {
+      final day = _facts(
+        _row('2026-11-16', first: '07:52', last: '17:34'),
+        sheet: marked(
+          '2026-11-16',
+          outside: true,
+          off: true,
+          note: 'Chấm công lúc 10:30, 14:10 ngoài phạm vi công ty\nChấm công khi đã tắt định vị',
+        ),
+      );
+      expect(
+        day.semanticLabel,
+        'Ngày 16: vào 07:52, ra 17:34, chấm công lúc 10:30, 14:10 ngoài phạm vi '
+        'công ty, chấm công khi đã tắt định vị',
+      );
+    });
+  });
+
   group('what a screen reader says', () {
     test('the web page\'s describeDay, with the day in front', () {
       expect(

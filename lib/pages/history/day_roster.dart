@@ -72,7 +72,9 @@ class PersonDay {
   }
 }
 
-/// The chips above the day list, in the order they stand (decision D13).
+/// The kinds the day list can be filtered by, in the order the filter lists them
+/// (decision D13; since 2026-12-08 they are chosen from the filter button's list
+/// instead of a row of chips, which grew too long on a phone).
 ///
 /// "Tất cả" and the five that read a verdict are the same on every day; the two that
 /// are about a day not over (a departure that is not there yet, a person who has not
@@ -89,6 +91,12 @@ enum DayFilter {
   early('Về sớm'),
   missing('Thiếu giờ ra'),
   absent('Vắng'),
+
+  /// A phone check made outside the group's office. The user's own label.
+  outside('Ngoài phạm vi văn phòng'),
+
+  /// A phone check sent with location refused or switched off.
+  locationOff('Tắt định vị'),
 
   /// A day the server was told to excuse, whole or half.
   leave('Nghỉ phép'),
@@ -111,6 +119,8 @@ enum DayFilter {
       // A person on leave is not absent: "Nghỉ phép" says so, and the count of
       // the absent is of the people the day is held against.
       DayFilter.absent => facts.isFinal && facts.isAbsent && !facts.isExcused,
+      DayFilter.outside => facts.isOutside,
+      DayFilter.locationOff => facts.isLocationOff,
       DayFilter.leave => facts.isExcused,
       DayFilter.notChecked => !facts.hasRow && !facts.isDayOff,
     };
@@ -215,6 +225,10 @@ class DayRoster {
 
   int _count(DayFilter filter) =>
       people.where((person) => filter.matches(person)).length;
+
+  /// How many people [filter] leaves on this day: the count the filter button shows
+  /// beside the kind in force.
+  int countOf(DayFilter filter) => _count(filter);
 
   /// The people a chip and a search leave, in the list's order.
   List<PersonDay> visible(DayFilter filter, String query) {

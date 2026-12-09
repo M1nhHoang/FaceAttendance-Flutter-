@@ -19,6 +19,44 @@ TimeCheck _check(Map<String, dynamic> extra) => TimeCheck.fromJson({
 });
 
 void main() {
+  group('outside the office, and location off', () {
+    test('how far a check outside the office was, in the web page\'s words', () {
+      final away = _check({
+        'latitude': 16.03,
+        'longitude': 108.22,
+        'outside': true,
+        'distance_m': 1234,
+      });
+      expect(away.isOutside, isTrue);
+      expect(away.distanceLine, 'Cách văn phòng 1.2 km');
+    });
+
+    test('a check inside the office, or not judged, says no distance', () {
+      expect(
+        _check({'outside': false, 'distance_m': 40}).distanceLine,
+        isNull,
+      );
+      expect(_check({}).distanceLine, isNull);
+      expect(_check({}).isOutside, isFalse);
+    });
+
+    test('only an explicit true is location off', () {
+      expect(_check({'location_off': true}).isLocationOff, isTrue);
+      expect(_check({'location_off': false}).isLocationOff, isFalse);
+      expect(_check({}).isLocationOff, isFalse);
+    });
+
+    test('distances are the page\'s distanceText', () {
+      expect(distanceText(850), '850 m');
+      expect(distanceText(999), '999 m');
+      expect(distanceText(1000), '1 km');
+      expect(distanceText(1234), '1.2 km');
+      expect(distanceText(2980), '3 km');
+      expect(distanceText(9960), '10 km');
+      expect(distanceText(12345), '12 km');
+    });
+  });
+
   group('TimeCheck reads the new fields', () {
     test('accuracy, whether the position was mocked, and the kiosk\'s label', () {
       final check = _check({

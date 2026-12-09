@@ -68,6 +68,23 @@ class TimeCheck {
   /// Who entered a manual check, by name. HR and admin only, like [note].
   final String? createdByName;
 
+  /// The server measured the check as made farther from the group's office than
+  /// its radius allows (`services/geofence.py`). Three-valued, as on the web
+  /// page: only an explicit true is marked, false is inside, and null is a check
+  /// that is not judged (a kiosk or manual one, one without coordinates, or a
+  /// group with no office).
+  final bool? outside;
+
+  /// How far from the office the check was made, in metres, for a judged check.
+  /// Shown only beside [outside] true: "Cách văn phòng 1.2 km".
+  final int? distanceM;
+
+  /// The check was sent with no position because location was refused or
+  /// switched off on the phone, as the app reported it. Only an explicit true is
+  /// marked ("Tắt định vị"); a weak signal is false, and an older build or a
+  /// group with no office is null.
+  final bool? locationOff;
+
   const TimeCheck({
     required this.id,
     required this.loggedAt,
@@ -85,6 +102,9 @@ class TimeCheck {
     this.deviceLocation,
     this.note,
     this.createdByName,
+    this.outside,
+    this.distanceM,
+    this.locationOff,
   });
 
   factory TimeCheck.fromJson(Map<String, dynamic> json) => TimeCheck(
@@ -108,6 +128,12 @@ class TimeCheck {
     deviceLocation: asStringOrNull(json['device_location']),
     note: asStringOrNull(json['note']),
     createdByName: asStringOrNull(json['created_by_name']),
+    // Not `asBool`, for the reason given at [locationMocked].
+    outside: json['outside'] is bool ? json['outside'] as bool : null,
+    distanceM: asIntOrNull(json['distance_m']),
+    locationOff: json['location_off'] is bool
+        ? json['location_off'] as bool
+        : null,
   );
 
   bool get hasCoordinates => latitude != null && longitude != null;

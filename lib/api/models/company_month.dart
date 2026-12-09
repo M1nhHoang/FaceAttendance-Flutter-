@@ -37,6 +37,9 @@ class SheetCell {
     this.attendancePenalty = Penalty.unknown,
     this.excuseReason,
     this.policyId,
+    this.outside = false,
+    this.locationOff = false,
+    this.locationNote = '',
   });
 
   factory SheetCell.fromJson(Map<String, dynamic> json) => SheetCell(
@@ -61,6 +64,10 @@ class SheetCell {
     excused: asBool(json['excused']),
     excuseReason: asStringOrNull(json['excuse_reason']),
     policyId: asIntOrNull(json['policy_id']),
+    // Which checks, or null: only whether there are any is kept ([SheetDay]).
+    outside: json['outside'] != null,
+    locationOff: json['location_off'] != null,
+    locationNote: asString(json['location_note']),
   );
 
   /// The calendar day.
@@ -102,10 +109,27 @@ class SheetCell {
   /// The policy that judged the day, or covers it when it has no verdict yet.
   final int? policyId;
 
+  /// A phone check of the day was made outside the group's office.
+  final bool outside;
+
+  /// A phone check of the day was sent with location refused or switched off.
+  final bool locationOff;
+
+  /// The server's sentence about those checks; empty when neither.
+  final String locationNote;
+
   bool get hasRow => status != null;
 
-  /// What [SheetDay] keeps of the cell: the credit and the day-off flag.
-  SheetDay toSheetDay() => SheetDay(date: date, credit: credit, dayOff: dayOff);
+  /// What [SheetDay] keeps of the cell: the credit, the day-off flag and the
+  /// marks about where the day's phone checks were made.
+  SheetDay toSheetDay() => SheetDay(
+    date: date,
+    credit: credit,
+    dayOff: dayOff,
+    outside: outside,
+    locationOff: locationOff,
+    locationNote: locationNote,
+  );
 
   /// The cell as the row `GET /timesheets` would have sent for it, or null when the
   /// cell has no row.

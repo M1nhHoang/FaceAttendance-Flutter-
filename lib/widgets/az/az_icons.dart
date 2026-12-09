@@ -16,6 +16,11 @@ import 'az_icon.dart';
 /// elements from the board and writing circles and rectangles as arcs, as the
 /// ones below are.
 abstract final class AzIcons {
+  /// A funnel: the button that filters a list ([AzFilterButton]). Not from the
+  /// boards, which filtered with a row of chips; added on 2026-12-08, when the
+  /// day list's chips gave way to one button.
+  static const AzIconData filter = AzIconData(['M3 5h18l-7 8v6l-4 2v-8L3 5z']);
+
   /// Back, in the header of a page opened from another one.
   static const AzIconData arrowLeft = AzIconData([
     'M19 12H5',

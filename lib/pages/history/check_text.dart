@@ -89,6 +89,22 @@ extension CheckText on TimeCheck {
   /// true counts: a null is an older build.
   bool get hasMockedPosition => locationMocked == true;
 
+  /// The server measured the check as made outside the group's office. Only an
+  /// explicit true counts: false is inside, null is not judged.
+  bool get isOutside => outside == true;
+
+  /// The check was sent with location refused or switched off. Only an explicit
+  /// true counts: a weak signal is false, an older build null.
+  bool get isLocationOff => locationOff == true;
+
+  /// "Cách văn phòng 1.2 km", under the coordinates of a check made outside the
+  /// office, as the web page prints it; null for every other check.
+  String? get distanceLine {
+    final metres = distanceM;
+    if (!isOutside || metres == null) return null;
+    return 'Cách văn phòng ${distanceText(metres)}';
+  }
+
   /// What was written about the check, on a line of its own, or null when nothing
   /// was. Only HR and admin are sent it, so an employee's own day never has one.
   String? get noteLine {
@@ -125,4 +141,17 @@ extension CheckText on TimeCheck {
   /// [AzClock] after the time.
   bool isNextDay(DateTime workDate) =>
       dateOnly(loggedAt).isAfter(dateOnly(workDate));
+}
+
+/// 850 -> "850 m", 1234 -> "1.2 km", 2980 -> "3 km", 12345 -> "12 km": the web
+/// page's `distanceText`, one decimal under ten kilometres and none above, and no
+/// ".0".
+String distanceText(int metres) {
+  if (metres < 1000) return '$metres m';
+  final km = metres / 1000;
+  final shown = km < 10 ? (km * 10).round() / 10 : km.roundToDouble();
+  final text = shown == shown.roundToDouble()
+      ? '${shown.round()}'
+      : shown.toStringAsFixed(1);
+  return '$text km';
 }

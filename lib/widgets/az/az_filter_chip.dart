@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../theme/app_layout.dart';
 import '../../theme/app_palette.dart';
 import '../../theme/app_type.dart';
+import 'az_icon.dart';
+import 'az_icons.dart';
 
 /// A pill that filters a list, with an optional count after its label: "Tất cả 27".
 ///
@@ -168,6 +170,106 @@ class _AzFilterChipRowState extends State<AzFilterChipRow> {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// The one control that filters a list in place of a row of chips: a funnel in a
+/// round button, and, while a filter is on, the filter's name and count beside it
+/// in the selected chip's colours, so that a list cut short says so.
+///
+/// It is as tall as a chip ([AzFilterChip.phoneHeight] or [AzFilterChip.tabletHeight])
+/// and grows with its label; given less room than the label needs, the label is cut
+/// short with "…" and the count stays whole. The choice itself is the caller's to
+/// show, a sheet on a phone and a dialog on a tablet.
+class AzFilterButton extends StatelessWidget {
+  const AzFilterButton({
+    super.key,
+    required this.onPressed,
+    this.label,
+    this.count,
+  });
+
+  /// Null disables the button: a list with nobody in it has nothing to filter.
+  final VoidCallback? onPressed;
+
+  /// The filter that is on, or null when the list shows everybody.
+  final String? label;
+
+  /// How many rows the filter leaves, drawn after [label].
+  final int? count;
+
+  @override
+  Widget build(BuildContext context) {
+    final tablet = AppLayout.of(context).isTablet;
+    final height = tablet ? AzFilterChip.tabletHeight : AzFilterChip.phoneHeight;
+    final active = label != null;
+    final enabled = onPressed != null;
+    final ink = !enabled
+        ? AppPalette.ink5
+        : active
+        ? AppPalette.accentInk
+        : AppPalette.ink2;
+    final spoken = active
+        ? 'Lọc: $label${count == null ? '' : ', $count người'}'
+        : 'Lọc danh sách';
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: spoken,
+      excludeSemantics: true,
+      onTap: onPressed,
+      child: Material(
+        color: active ? AppPalette.accentSoft : AppPalette.surface,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: active ? AppPalette.accentLine : AppPalette.line,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          // Round while it is the funnel alone; a pill as wide as its words once
+          // it says more. No `alignment` on the pill: a Container with one takes
+          // all the width it is offered (see [AzFilterChip]), and the first build
+          // drew a bar across the whole row.
+          child: active
+              ? Container(
+                  height: height,
+                  padding: EdgeInsets.symmetric(horizontal: tablet ? 14 : 12),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AzIcon(AzIcons.filter, size: 16, color: ink),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          label!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppType.chip.copyWith(color: ink),
+                        ),
+                      ),
+                      if (count != null) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          '$count',
+                          style: AppType.chipCount.copyWith(color: ink),
+                        ),
+                      ],
+                    ],
+                  ),
+                )
+              : SizedBox(
+                  width: height,
+                  height: height,
+                  child: Center(
+                    child: AzIcon(AzIcons.filter, size: 16, color: ink),
+                  ),
+                ),
+        ),
+      ),
     );
   }
 }

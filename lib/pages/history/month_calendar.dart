@@ -278,11 +278,18 @@ class _DayCell extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
+            // The web page's red corner (`.tile.offsite`): a phone check of the
+            // day was made outside the office, or with location switched off.
+            // Drawn over the tile, it takes no room from the times; the tile's
+            // rounded corner trims its tip. What it means is said in the day's
+            // panel and read out with the tile.
             child: CustomPaint(
-              foregroundPainter: colors.dashed
-                  ? _DashedBorder(color: colors.border, radius: scale.radius)
-                  : null,
-              child: Container(
+              foregroundPainter: facts.hasPlaceMark ? const _CornerMark() : null,
+              child: CustomPaint(
+                foregroundPainter: colors.dashed
+                    ? _DashedBorder(color: colors.border, radius: scale.radius)
+                    : null,
+                child: Container(
                 constraints: BoxConstraints(minHeight: scale.tileHeight),
                 padding: _padding,
                 child: Column(
@@ -311,12 +318,35 @@ class _DayCell extends StatelessWidget {
                   ],
                 ),
               ),
+              ),
             ),
           ),
         ),
       ),
     );
   }
+}
+
+/// The red corner of a tile whose day has a phone check made outside the office,
+/// or with location switched off: a triangle 12 on a side in the top right, the
+/// web page's `.tile.offsite::after` in its colour (`--tile-offsite`).
+class _CornerMark extends CustomPainter {
+  const _CornerMark();
+
+  static const double side = 12;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(size.width - side, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width, side)
+      ..close();
+    canvas.drawPath(path, Paint()..color = AppPalette.dangerAlert);
+  }
+
+  @override
+  bool shouldRepaint(_CornerMark old) => false;
 }
 
 /// A time on a tile, with the small "+1" the web page puts after one that fell on

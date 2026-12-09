@@ -8,6 +8,7 @@ import '../api_exception.dart';
 import '../employee_scope.dart';
 import '../local_time.dart';
 import '../models/attendance.dart';
+import '../models/enums.dart' show LocationMissing;
 import '../models/json_read.dart';
 
 /// `/checks` -- recording attendance and reading a day's facts.
@@ -123,6 +124,9 @@ class AttendanceEndpoints {
   ///
   /// The signed-in identity is authoritative and the face has to agree with it:
   /// recognising somebody else is a 403, not a check for that person.
+  ///
+  /// [missing] says why there is no position, when there is none: the server
+  /// marks a check sent with location refused or switched off.
   Future<CheckOutcome> mobileCheck({
     String? filePath,
     List<int>? bytes,
@@ -131,6 +135,7 @@ class AttendanceEndpoints {
     double? accuracy,
     Duration? locationAge,
     bool? mocked,
+    LocationMissing? missing,
   }) async {
     final envelope = await _client.postImage(
       '/checks/mobile',
@@ -142,6 +147,7 @@ class AttendanceEndpoints {
         accuracy: accuracy,
         age: locationAge,
         mocked: mocked,
+        missing: missing,
       ),
     );
     return CheckOutcome.fromJson(envelope.object);
@@ -236,6 +242,10 @@ class AttendanceEndpoints {
   /// Each is left out when it is missing or not a sensible number. A server
   /// that predates them reads only `lat` and `lng` and ignores the rest.
   ///
+  /// Without a position, `location_missing` carries [missing], why there is
+  /// none, when the caller knows. It never goes with coordinates: the server
+  /// keeps a reason only while the position is missing.
+  ///
   /// Public for tests only: [ApiClient.postImage] sends through its own HTTP
   /// client, so a test cannot intercept the multipart body.
   @visibleForTesting
@@ -245,10 +255,14 @@ class AttendanceEndpoints {
     double? accuracy,
     Duration? age,
     bool? mocked,
+    LocationMissing? missing,
   }) {
-    if (latitude == null || longitude == null) return const {};
-    if (!latitude.isFinite || !longitude.isFinite) return const {};
-    if (latitude.abs() > 90 || longitude.abs() > 180) return const {};
+    final none = missing == null
+        ? const <String, String>{}
+        : {'location_missing': missing.wire};
+    if (latitude == null || longitude == null) return none;
+    if (!latitude.isFinite || !longitude.isFinite) return none;
+    if (latitude.abs() > 90 || longitude.abs() > 180) return none;
     return {
       'lat': latitude.toString(),
       'lng': longitude.toString(),

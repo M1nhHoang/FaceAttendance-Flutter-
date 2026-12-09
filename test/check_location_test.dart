@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_application_1/api/endpoints/attendance_endpoints.dart';
+import 'package:flutter_application_1/api/models/enums.dart' show LocationMissing;
 import 'package:flutter_application_1/services/check_location.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
@@ -1711,6 +1712,42 @@ void main() {
     });
   });
 
+  group('why a check goes without a position', () {
+    late _FakeSource source;
+    CheckLocation make() => CheckLocation(
+      source: source,
+      clock: _FakeClock(),
+      refusalStore: _FakeRefusalStore(),
+    );
+
+    setUp(() => source = _FakeSource());
+
+    test('permission refused, now or for good, is "denied"', () async {
+      source.permission = LocationPermission.denied;
+      expect(await make().missingReason(), LocationMissing.denied);
+      source.permission = LocationPermission.deniedForever;
+      expect(await make().missingReason(), LocationMissing.denied);
+    });
+
+    test('location switched off with permission given is "off"', () async {
+      source.serviceOn = false;
+      expect(await make().missingReason(), LocationMissing.off);
+    });
+
+    test('permission and location both on, and still no fix, is a weak signal', () async {
+      expect(await make().missingReason(), LocationMissing.noFix);
+    });
+
+    test('a platform that cannot say gives no reason, so nobody is marked on a guess', () async {
+      source.permission = LocationPermission.unableToDetermine;
+      expect(await make().missingReason(), isNull);
+      source
+        ..permission = LocationPermission.whileInUse
+        ..failPermission = true;
+      expect(await make().missingReason(), isNull);
+    });
+  });
+
   group('the fields sent with a check', () {
     // The multipart fields both check endpoints send. Tested directly because
     // `ApiClient.postImage` sends through its own HTTP client, which a test
@@ -1748,6 +1785,29 @@ void main() {
 
     test('coordinates only: exactly what the old app sent', () {
       expect(fields(10.5, 106.25), {'lat': '10.5', 'lng': '106.25'});
+    });
+
+    test('without a position the reason goes alone, so the server can mark it', () {
+      expect(fields(null, null, missing: LocationMissing.off), {
+        'location_missing': 'off',
+      });
+      expect(fields(null, null, missing: LocationMissing.denied), {
+        'location_missing': 'denied',
+      });
+      expect(fields(null, null, missing: LocationMissing.noFix), {
+        'location_missing': 'no_fix',
+      });
+      // Half a pair is no position either.
+      expect(fields(10.5, null, missing: LocationMissing.off), {
+        'location_missing': 'off',
+      });
+    });
+
+    test('with a position no reason is sent: the server keeps one only without', () {
+      expect(fields(10.5, 106.25, missing: LocationMissing.noFix), {
+        'lat': '10.5',
+        'lng': '106.25',
+      });
     });
 
     test('no coordinates: none of the quality fields either', () {
@@ -1889,9 +1949,13 @@ class _FakeSource implements LocationSource {
     return serviceOn;
   }
 
+  /// The platform call fails, as a plugin with no answer does.
+  bool failPermission = false;
+
   @override
   Future<LocationPermission> checkPermission() {
     if (hangPermission) return Completer<LocationPermission>().future;
+    if (failPermission) return Future.error(StateError('no answer'));
     return Future.value(permission);
   }
 

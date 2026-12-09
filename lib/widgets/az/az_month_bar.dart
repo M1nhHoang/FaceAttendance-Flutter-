@@ -81,6 +81,8 @@ class AzMonthBar extends StatelessWidget {
 ///   so that what is under the button stands where it did.
 /// * [fullWidth] makes the touch area as wide as the button is given, the whole month
 ///   row, and not only as wide as the words.
+/// * [minHeight] makes the touch area at least that tall with the label centred in
+///   it: beside a button that is taller than the label, on the same row.
 class AzMonthButton extends StatelessWidget {
   const AzMonthButton({
     super.key,
@@ -88,6 +90,7 @@ class AzMonthButton extends StatelessWidget {
     required this.onPressed,
     this.roomBelow = 0,
     this.fullWidth = false,
+    this.minHeight = 0,
   });
 
   final String label;
@@ -98,6 +101,9 @@ class AzMonthButton extends StatelessWidget {
 
   /// Take the whole width the button is given. It needs a width that is bounded.
   final bool fullWidth;
+
+  /// The least height of the touch area, the label centred in it.
+  final double minHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -112,17 +118,20 @@ class AzMonthButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         child: Padding(
           padding: EdgeInsets.only(bottom: roomBelow),
-          child: Row(
-            mainAxisSize: fullWidth ? MainAxisSize.max : MainAxisSize.min,
-            children: [
-              Text(label, style: AppType.month),
-              const SizedBox(width: 4),
-              const AzIcon(
-                AzIcons.chevronDown,
-                size: 16,
-                color: AppPalette.ink,
-              ),
-            ],
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: minHeight),
+            child: Row(
+              mainAxisSize: fullWidth ? MainAxisSize.max : MainAxisSize.min,
+              children: [
+                Text(label, style: AppType.month),
+                const SizedBox(width: 4),
+                const AzIcon(
+                  AzIcons.chevronDown,
+                  size: 16,
+                  color: AppPalette.ink,
+                ),
+              ],
+            ),
           ),
         ),
       ),

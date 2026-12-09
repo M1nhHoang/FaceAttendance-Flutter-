@@ -158,19 +158,29 @@ class AllowanceUsage {
   bool get earlyExhausted => earlyRemaining == 0;
 }
 
-/// One day of the admin page's month grid, reduced to the two facts a
-/// `GET /timesheets` row does not carry.
+/// One day of the admin page's month grid, reduced to the facts a
+/// `GET /timesheets` row does not carry: the credit, the day-off flag, and the
+/// marks about where the day's phone checks were made.
 class SheetDay {
   const SheetDay({
     required this.date,
     required this.credit,
     required this.dayOff,
+    this.outside = false,
+    this.locationOff = false,
+    this.locationNote = '',
   });
 
   factory SheetDay.fromJson(Map<String, dynamic> json) => SheetDay(
     date: LocalTime.parse(json['date']) ?? DateTime(0),
     credit: asString(json['text']),
     dayOff: asBool(json['day_off']),
+    // The server sends which checks ({"first", "last", "others"}) or null; the
+    // app needs only whether there are any. Which check it was is in the day's
+    // own list of checks.
+    outside: json['outside'] != null,
+    locationOff: json['location_off'] != null,
+    locationNote: asString(json['location_note']),
   );
 
   /// The calendar day.
@@ -184,6 +194,17 @@ class SheetDay {
 
   /// A day nobody is expected on: a weekend, or a holiday under the policy in force.
   final bool dayOff;
+
+  /// A phone check of the day was made outside the group's office
+  /// (`services/geofence.py`). Display only: it changes no score.
+  final bool outside;
+
+  /// A phone check of the day was sent with location refused or switched off.
+  final bool locationOff;
+
+  /// The server's sentence about those checks, one line each: "Chấm công ngoài
+  /// phạm vi công ty", "Chấm công khi đã tắt định vị". Empty when neither.
+  final String locationNote;
 
   /// Half a day's credit: the page's "Nửa ngày công".
   bool get isHalfDay => credit == '0.5';

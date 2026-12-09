@@ -324,22 +324,60 @@ Future<void> _chooseDay(WidgetTester tester, int d) async {
   await tester.pumpAndSettle();
 }
 
-Finder _chip(String label) => find.widgetWithText(AzFilterChip, label);
+/// The filter button above the day list (2026-12-08: one button in place of the row
+/// of chips).
+Finder get _filterButton => find.byType(AzFilterButton);
 
-/// Tap a chip, after bringing it into view: the row of chips scrolls sideways, and on
-/// a phone the last ones are off the edge.
+/// The kind the list is filtered by, as the filter button says it; null while it
+/// shows everybody ("Tất cả").
+String? _filterOn(WidgetTester tester) =>
+    tester.widget<AzFilterButton>(_filterButton).label;
+
+/// A row of the filter's list, by the kind it names: its spoken label is
+/// "Đi trễ, 1 người".
+Finder _filterRow(String label) => find.byWidgetPredicate(
+  (widget) =>
+      widget is Semantics &&
+      widget.properties.button == true &&
+      (widget.properties.label ?? '').startsWith('$label, ') &&
+      (widget.properties.label ?? '').endsWith(' người') &&
+      !(widget.properties.label ?? '').startsWith('Lọc'),
+);
+
+/// Choose a kind: the filter button opens the list, a row chooses and closes it.
 Future<void> _tapChip(WidgetTester tester, String label) async {
-  await tester.ensureVisible(_chip(label));
+  await tester.ensureVisible(_filterButton);
   await tester.pumpAndSettle();
-  await tester.tap(_chip(label));
+  await tester.tap(_filterButton);
+  await tester.pumpAndSettle();
+  await tester.tap(_filterRow(label));
   await tester.pumpAndSettle();
 }
 
-/// The chips as they read, in order: "Tất cả 5".
-List<String> _chips(WidgetTester tester) => [
-  for (final chip in tester.widgetList<AzFilterChip>(find.byType(AzFilterChip)))
-    '${chip.label} ${chip.count}',
-];
+/// The kinds the filter offers, as they read, in order: "Tất cả 5". The list is
+/// opened to be read and closed again.
+Future<List<String>> _chips(WidgetTester tester) async {
+  await tester.ensureVisible(_filterButton);
+  await tester.pumpAndSettle();
+  await tester.tap(_filterButton);
+  await tester.pumpAndSettle();
+  final rows = find.byWidgetPredicate(
+    (widget) =>
+        widget is Semantics &&
+        widget.properties.button == true &&
+        (widget.properties.label ?? '').endsWith(' người') &&
+        !(widget.properties.label ?? '').startsWith('Lọc'),
+  );
+  final read = [
+    for (final row in tester.widgetList<Semantics>(rows))
+      row.properties.label!
+          .substring(0, row.properties.label!.length - ' người'.length)
+          .replaceFirst(', ', ' '),
+  ];
+  Navigator.of(tester.element(rows.first)).pop();
+  await tester.pumpAndSettle();
+  return read;
+}
 
 const _everybody = {
   'Hồ Lê Minh Hoàng',
@@ -589,12 +627,12 @@ void main() {
     ) async {
       await _pump(tester, _FakeServer());
 
-      expect(_chips(tester), [
+      expect(await _chips(tester), [
         'Tất cả 5',
         'Chưa có giờ ra 3',
         'Chưa chấm công 2',
       ]);
-      expect(tester.widget<AzFilterChip>(_chip('Tất cả')).selected, isTrue);
+      expect(_filterOn(tester), isNull);
     });
 
     testWidgets('a chip narrows the list, and "Tất cả" brings it back', (
@@ -602,20 +640,17 @@ void main() {
     ) async {
       await _pump(tester, _FakeServer());
 
-      await tester.tap(_chip('Chưa chấm công'));
-      await tester.pumpAndSettle();
+      await _tapChip(tester, 'Chưa chấm công');
       expect(_people(tester), ['Trần Quang Dương', 'Nguyễn Ngọc Kỳ Duyên']);
 
-      await tester.tap(_chip('Chưa có giờ ra'));
-      await tester.pumpAndSettle();
+      await _tapChip(tester, 'Chưa có giờ ra');
       expect(_people(tester), [
         'Võ Ngọc Đức',
         'Châu Đoàn Anh Thư',
         'Hồ Lê Minh Hoàng',
       ]);
 
-      await tester.tap(_chip('Tất cả'));
-      await tester.pumpAndSettle();
+      await _tapChip(tester, 'Tất cả');
       expect(_people(tester), hasLength(5));
     });
   });
@@ -675,7 +710,7 @@ void main() {
       await _chooseDay(tester, 19);
 
       expect(find.text('Thứ 5, 19/11'), findsOneWidget);
-      expect(_chips(tester), [
+      expect(await _chips(tester), [
         'Tất cả 5',
         'Đi trễ 1',
         'Về sớm 1',
@@ -750,17 +785,16 @@ void main() {
     ) async {
       await _pump(tester, _FakeServer());
       await _chooseDay(tester, 19);
-      await tester.tap(_chip('Về sớm'));
-      await tester.pumpAndSettle();
+      await _tapChip(tester, 'Về sớm');
 
       // The 23rd has no early leavers: everybody, with no "Về sớm" chip.
       await _chooseDay(tester, 23);
       expect(_people(tester), hasLength(5));
-      expect(tester.widget<AzFilterChip>(_chip('Tất cả')).selected, isTrue);
+      expect(_filterOn(tester), isNull);
 
       // Back on the 19th the choice is still there.
       await _chooseDay(tester, 19);
-      expect(tester.widget<AzFilterChip>(_chip('Về sớm')).selected, isTrue);
+      expect(_filterOn(tester), 'Về sớm');
       expect(_people(tester), ['Trần Quang Dương']);
     });
 
@@ -771,7 +805,7 @@ void main() {
 
       await _chooseDay(tester, 22);
       expect(find.text('Ngày nghỉ'), findsOneWidget);
-      expect(find.byType(AzFilterChip), findsNothing);
+      expect(tester.widget<AzFilterButton>(_filterButton).onPressed, isNull);
 
       await _chooseDay(tester, 20);
       expect(find.text('Không có dữ liệu'), findsOneWidget);
@@ -924,11 +958,10 @@ void main() {
     ) async {
       await _pump(tester, _FakeServer());
       await _search(tester, 'duong');
-      await tester.tap(_chip('Chưa chấm công'));
-      await tester.pumpAndSettle();
+      await _tapChip(tester, 'Chưa chấm công');
 
       expect(_people(tester), ['Trần Quang Dương']);
-      expect(_chips(tester), [
+      expect(await _chips(tester), [
         'Tất cả 5',
         'Chưa có giờ ra 3',
         'Chưa chấm công 2',
@@ -1055,8 +1088,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Thứ 2, 23/11/2026 · Nhóm AZ'), findsOneWidget);
-      // The chip and the sheet's own: the chip of the list says the same.
-      expect(find.text('Chưa chấm công'), findsNWidgets(2));
+      // The sheet's own chip. (The list's row of chips, which said the same, gave
+      // way to the filter button on 2026-12-08.)
+      expect(find.text('Chưa chấm công'), findsOneWidget);
     });
   });
 
@@ -1143,7 +1177,9 @@ void main() {
     ) async {
       await _pump(tester, _FakeServer(), window: _tabletSideways, rail: true);
 
-      final month = tester.getRect(find.text('Tháng 11/2026'));
+      // The month's row: the month button and, at its end, the filter button, the
+      // label centred in it.
+      final month = tester.getRect(find.byType(AzMonthButton));
       final strip = tester.getRect(find.byType(DayStrip));
       final detail = tester.getRect(find.byType(DayDetail));
       expect(strip.right, lessThan(detail.left));
@@ -1174,8 +1210,7 @@ void main() {
     ) async {
       await _pump(tester, _FakeServer(), window: _tabletSideways, rail: true);
       await _chooseDay(tester, 19);
-      await tester.tap(_chip('Đi trễ'));
-      await tester.pumpAndSettle();
+      await _tapChip(tester, 'Đi trễ');
       await tester.enterText(find.byType(TextField), 'hoang');
       await tester.pumpAndSettle();
       expect(_people(tester), ['Hồ Lê Minh Hoàng']);
@@ -1183,7 +1218,7 @@ void main() {
       await _resize(tester, _tabletUpright);
       expect(find.text('Thứ 5, 19/11'), findsOneWidget);
       expect(_people(tester), ['Hồ Lê Minh Hoàng']);
-      expect(tester.widget<AzFilterChip>(_chip('Đi trễ')).selected, isTrue);
+      expect(_filterOn(tester), 'Đi trễ');
       expect(find.byType(TextField), findsOneWidget);
       expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'hoang');
     });
@@ -2352,33 +2387,139 @@ void main() {
     });
   });
 
+  group('the filter button, in place of the row of chips (2026-12-08)', () {
+    /// The people of November with today's cell of [name] laid over by [cell].
+    List<Map<String, dynamic>> markedToday(Map<String, Map<String, dynamic>> marks) {
+      final people = samplePeople();
+      for (final person in people) {
+        final mark = marks[person['full_name']];
+        if (mark == null) continue;
+        final cells = (person['cells'] as List).cast<Map<String, dynamic>>();
+        cells[22] = {...cells[22], ...mark};
+      }
+      return people;
+    }
+
+    testWidgets('opens the kinds with their numbers; a choice narrows the list and is '
+        'named on the button', (tester) async {
+      await _pump(tester, _FakeServer());
+      expect(_filterOn(tester), isNull);
+
+      await tester.tap(_filterButton);
+      await tester.pumpAndSettle();
+      expect(find.text('Lọc theo loại'), findsOneWidget);
+      expect(find.byType(AzSheetFrame), findsOneWidget);
+      await tester.tap(_filterRow('Chưa có giờ ra'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Lọc theo loại'), findsNothing);
+      expect(_people(tester), hasLength(3));
+      final button = tester.widget<AzFilterButton>(_filterButton);
+      expect(button.label, 'Chưa có giờ ra');
+      expect(button.count, 3);
+
+      await _tapChip(tester, 'Tất cả');
+      expect(_filterOn(tester), isNull);
+      expect(_people(tester), hasLength(5));
+    });
+
+    testWidgets('a check outside the office, or with location off: a label on the '
+        'person\'s line, and a kind of its own', (tester) async {
+      await _pump(
+        tester,
+        _FakeServer(
+          people: markedToday({
+            'Hồ Lê Minh Hoàng': {
+              'outside': {'first': true, 'last': false, 'others': <String>[]},
+              'location_note': 'Chấm công ngoài phạm vi công ty',
+            },
+            'Võ Ngọc Đức': {
+              'location_off': {'first': true, 'last': false, 'others': <String>[]},
+              'location_note': 'Chấm công khi đã tắt định vị',
+            },
+          }),
+        ),
+      );
+
+      // The labels stand under the names, the times keep their place.
+      expect(find.text('Ngoài phạm vi'), findsOneWidget);
+      expect(find.text('Tắt định vị'), findsOneWidget);
+      expect(
+        tester.getRect(find.text('Ngoài phạm vi')).top,
+        greaterThan(tester.getRect(find.text('Hồ Lê Minh Hoàng')).top),
+      );
+
+      expect(await _chips(tester), [
+        'Tất cả 5',
+        'Chưa có giờ ra 3',
+        'Ngoài phạm vi văn phòng 1',
+        'Tắt định vị 1',
+        'Chưa chấm công 2',
+      ]);
+      await _tapChip(tester, 'Ngoài phạm vi văn phòng');
+      expect(_people(tester), ['Hồ Lê Minh Hoàng']);
+      expect(_filterOn(tester), 'Ngoài phạm vi văn phòng');
+      expect(tester.widget<AzFilterButton>(_filterButton).count, 1);
+    });
+
+    testWidgets('is round with nothing chosen, and only as wide as its words once a '
+        'kind is', (tester) async {
+      await _pump(tester, _FakeServer());
+
+      var button = tester.getRect(_filterButton);
+      expect(button.width, closeTo(AzFilterChip.phoneHeight, 0.5));
+      expect(button.height, closeTo(AzFilterChip.phoneHeight, 0.5));
+      expect(button.right, _phone.width - 16);
+
+      await _tapChip(tester, 'Chưa có giờ ra');
+      button = tester.getRect(_filterButton);
+      final month = tester.getRect(find.byType(AzMonthButton));
+      expect(button.right, _phone.width - 16);
+      // It hugs its words, well short of all the room the row leaves it: the first
+      // build stretched it into a bar from the month to the edge.
+      expect(button.left, greaterThan(month.right + 12 + 20));
+    });
+
+    testWidgets('on a tablet the kinds open in a dialog', (tester) async {
+      await _pump(tester, _FakeServer(), window: _tabletSideways, rail: true);
+
+      await tester.tap(_filterButton);
+      await tester.pumpAndSettle();
+      expect(find.byType(AzDialogFrame), findsOneWidget);
+      expect(find.byType(AzSheetFrame), findsNothing);
+      expect(find.text('Lọc theo loại'), findsOneWidget);
+    });
+  });
+
   group('the month button', () {
-    testWidgets('keeps the label and the strip where the boards put them: the 12 between are its own', (
+    testWidgets('shares its row with the filter button, the label centred on it, and '
+        'the strip 12 under the row', (tester) async {
+      await _pump(tester, _FakeServer());
+
+      final button = tester.getRect(find.byType(AzMonthButton));
+      final filter = tester.getRect(find.byType(AzFilterButton));
+      final label = tester.getRect(find.text('Tháng 11/2026'));
+      final strip = tester.getRect(find.byType(DayStrip));
+      // The month button takes a touch as tall as the filter button (a chip's 34 on
+      // a phone), the label centred in it, level with the filter button.
+      expect(button.height, closeTo(AzFilterChip.phoneHeight, 0.5));
+      expect(filter.height, closeTo(AzFilterChip.phoneHeight, 0.5));
+      expect(button.center.dy, closeTo(filter.center.dy, 0.5));
+      expect(label.center.dy, closeTo(button.center.dy, 0.5));
+      // The boards' 12 between the month and the strip, under the row.
+      expect(strip.top - button.bottom, closeTo(12, 0.5));
+    });
+
+    testWidgets('is as wide as its words, and the filter button ends the row', (
       tester,
     ) async {
       await _pump(tester, _FakeServer());
 
       final button = tester.getRect(find.byType(AzMonthButton));
-      final label = tester.getRect(find.text('Tháng 11/2026'));
-      final strip = tester.getRect(find.byType(DayStrip));
-      // The label is at the top of the button, and the boards leave 12 under it
-      // before the strip.
-      expect(label.top, closeTo(button.top, 0.5));
-      expect(strip.top - label.bottom, closeTo(12, 0.5));
-      // Those 12 are the button's touch room, so it is 12 taller than its label and
-      // ends exactly where the strip begins.
-      expect(button.height, closeTo(label.height + 12, 0.5));
-      expect(button.bottom, closeTo(strip.top, 0.5));
-    });
-
-    testWidgets('is as wide as the month row, which the words are not', (tester) async {
-      await _pump(tester, _FakeServer());
-
-      final button = tester.getRect(find.byType(AzMonthButton));
-      final label = tester.getRect(find.text('Tháng 11/2026'));
+      final filter = tester.getRect(find.byType(AzFilterButton));
       expect(button.left, 16);
-      expect(button.right, _phone.width - 16);
-      expect(label.right, lessThan(button.right - 100));
+      expect(filter.right, _phone.width - 16);
+      expect(button.right, lessThan(filter.left));
     });
 
     testWidgets('takes a touch on the label', (tester) async {
@@ -2401,15 +2542,21 @@ void main() {
       expect(find.text('Chọn tháng'), findsOneWidget);
     });
 
-    testWidgets('takes a touch to the right of the words, at the far end of the row', (
-      tester,
-    ) async {
+    testWidgets('takes a touch on its chevron, and leaves the far end of the row to the '
+        'filter', (tester) async {
       await _pump(tester, _FakeServer());
 
       final button = tester.getRect(find.byType(AzMonthButton));
       await tester.tapAt(Offset(button.right - 6, button.top + 10));
       await tester.pumpAndSettle();
       expect(find.text('Chọn tháng'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Chọn tháng'))).pop();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(AzFilterButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Chọn tháng'), findsNothing);
+      expect(find.text('Lọc theo loại'), findsOneWidget);
     });
 
     testWidgets('leaves the top of the strip to the strip', (tester) async {
@@ -2734,7 +2881,7 @@ void main() {
       await _pump(tester, _FakeServer(october: october));
       await _chooseDay(tester, 19);
       await _tapChip(tester, 'Vắng');
-      expect(tester.widget<AzFilterChip>(_chip('Vắng')).selected, isTrue);
+      expect(_filterOn(tester), 'Vắng');
       expect(_people(tester), ['Nguyễn Ngọc Kỳ Duyên']);
 
       await tester.tap(find.text('Tháng 11/2026'));
@@ -2744,9 +2891,9 @@ void main() {
 
       expect(find.text('Thứ 6, 30/10'), findsOneWidget);
       // The chip is there, and it is not the one that is chosen: the list is whole.
-      expect(_chips(tester), ['Tất cả 2', 'Vắng 1']);
-      expect(tester.widget<AzFilterChip>(_chip('Tất cả')).selected, isTrue);
-      expect(tester.widget<AzFilterChip>(_chip('Vắng')).selected, isFalse);
+      expect(await _chips(tester), ['Tất cả 2', 'Vắng 1']);
+      expect(_filterOn(tester), isNull);
+      expect(_filterOn(tester), isNot('Vắng'));
       expect(_people(tester), ['Hồ Lê Minh Hoàng', 'Trần Quang Dương']);
     });
 

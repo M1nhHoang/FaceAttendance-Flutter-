@@ -175,6 +175,21 @@ class DayFacts {
   /// The server scored the day as half a day: the page's "Nửa ngày công".
   bool get isHalfDay => sheet?.isHalfDay ?? false;
 
+  /// A phone check of the day was made outside the group's office, as the
+  /// server measured it. Display only, as on the web page: no score changes.
+  bool get isOutside => sheet?.outside ?? false;
+
+  /// A phone check of the day was sent with location refused or switched off.
+  bool get isLocationOff => sheet?.locationOff ?? false;
+
+  /// The day carries the web page's red corner: a check outside the office, or
+  /// one with location switched off (`.offsite` in `style.css`).
+  bool get hasPlaceMark => isOutside || isLocationOff;
+
+  /// The server's sentence about those checks, one line each ("Chấm công ngoài
+  /// phạm vi công ty"); empty when the day has no mark.
+  String get locationNote => sheet?.locationNote ?? '';
+
   /// Whether a tap can open it. A day with a row has something to say, and today
   /// can be opened even when it is "Chưa chấm công". Today as a day off with no
   /// row has nothing to say, as on the page, where such a tile is not a button.
@@ -400,6 +415,11 @@ class DayFacts {
     }
     final leave = leaveLabel;
     if (leave != null) out.add(DayChip(leave, DayChipTone.ok));
+    // Last, as on the page: a day can be on time and still have a check made
+    // away from the office, or with location switched off. Which check it was
+    // is on its line in the list below.
+    if (isOutside) out.add(const DayChip('Ngoài phạm vi', DayChipTone.bad));
+    if (isLocationOff) out.add(const DayChip('Tắt định vị', DayChipTone.bad));
     return out;
   }
 
@@ -408,8 +428,20 @@ class DayFacts {
   String get semanticLabel => 'Ngày ${date.day}: $description';
 
   /// The same sentence without the day in front of it, for a row that names whose
-  /// day it is in its own words: "vào 07:37, ra không có".
-  String get description {
+  /// day it is in its own words: "vào 07:37, ra không có". The server's sentence
+  /// about where the checks were made follows, as the page reads it out
+  /// (`offsiteSpoken` in `app.js`).
+  String get description => _description + _placeSpoken;
+
+  /// ", chấm công ngoài phạm vi công ty", or nothing.
+  String get _placeSpoken {
+    final lines = locationNote.split('\n').where((line) => line.isNotEmpty);
+    return lines
+        .map((line) => ', ${line[0].toLowerCase()}${line.substring(1)}')
+        .join();
+  }
+
+  String get _description {
     if (row == null) {
       return isToday ? 'hôm nay, chưa có lượt chấm công' : 'không có dữ liệu';
     }

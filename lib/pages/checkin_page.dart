@@ -468,14 +468,20 @@ class _CheckinPageState extends State<CheckinPage> {
     );
   }
 
-  /// The two ends of the day, read off the summary rather than off a row: a v2
-  /// check carries no direction. `lastCheck` stays null while there is only one
-  /// check, which is the same fact the 'Chưa có lượt chấm ra' line states.
+  /// The arrival and the latest check, read off the summary rather than off a
+  /// row: a v2 check carries no direction. `lastCheck` stays null while there is
+  /// only one check, which is the same fact the 'Chưa có lượt chấm ra' line
+  /// states.
+  ///
+  /// The latest check is "Gần nhất", not "Ra" (the user's word, 2026-12-09):
+  /// while the day is open it may be lunch or the early-afternoon check, and the
+  /// departure is only known once the day closes. The web page and the Lịch sử
+  /// tab call nothing a departure before then either.
   Widget _dayEnds(bool isTablet) {
     return Row(
       children: [
         Expanded(child: _dayEnd(_day?.firstCheck, 'Vào', isTablet)),
-        Expanded(child: _dayEnd(_day?.lastCheck, 'Ra', isTablet)),
+        Expanded(child: _dayEnd(_day?.lastCheck, 'Gần nhất', isTablet)),
       ],
     );
   }
@@ -575,10 +581,10 @@ class _CheckinPageState extends State<CheckinPage> {
           itemBuilder: (context, index) {
             final check = checks[index];
             // Which check was the arrival is a property of the day, not of the
-            // row, so it is labelled from its position in server order. With one
-            // check only 'Vào' appears -- the pair of 'Chưa có lượt chấm ra'.
+            // row, so it is labelled from its position in server order. Only the
+            // arrival carries a label: the latest check is not the departure
+            // while the day is open (see [_dayEnds]), so it has none.
             final isFirst = index == 0;
-            final isLast = index == checks.length - 1 && checks.length > 1;
 
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: AppSpace.xs),
@@ -609,9 +615,7 @@ class _CheckinPageState extends State<CheckinPage> {
                       label: 'Vào',
                       tone: AzTone.success,
                       dense: true,
-                    )
-                  else if (isLast)
-                    const AzChip(label: 'Ra', tone: AzTone.danger, dense: true),
+                    ),
                 ],
               ),
             );

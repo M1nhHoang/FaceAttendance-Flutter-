@@ -266,6 +266,94 @@ void main() {
       expect(day.lastCheck, isNull);
     });
 
+    test('where a phone check was made: outside, how far, and location off', () {
+      final day = DaySummary.fromJson({
+        'work_date': '2026-11-19',
+        'status': 'stepped_out',
+        'first_check': '2026-11-19T07:52:00',
+        'last_check': '2026-11-19T09:30:00',
+        'check_count': 3,
+        'minutes_so_far': 98,
+        'checks': [
+          {
+            'id': 1,
+            'logged_at': '2026-11-19T07:52:00',
+            'source': 'mobile',
+            'latitude': 16.03,
+            'longitude': 108.22,
+            'outside': true,
+            'distance_m': 2980,
+            'location_off': null,
+          },
+          {
+            'id': 2,
+            'logged_at': '2026-11-19T09:30:00',
+            'source': 'mobile',
+            'outside': null,
+            'distance_m': null,
+            'location_off': true,
+          },
+          // A kiosk check, and an older server that sends none of the three.
+          {'id': 3, 'logged_at': '2026-11-19T12:00:00', 'source': 'station'},
+        ],
+      });
+
+      final [away, off, kiosk] = day.checks;
+      expect(away.outside, isTrue);
+      expect(away.distanceM, 2980);
+      expect(away.locationOff, isNull);
+      expect(off.outside, isNull);
+      expect(off.locationOff, isTrue);
+      // Missing is not false: "not judged" and "inside" are different answers.
+      expect(kiosk.outside, isNull);
+      expect(kiosk.distanceM, isNull);
+      expect(kiosk.locationOff, isNull);
+    });
+
+    test('a month cell keeps whether any check was outside or off, and the sentence', () {
+      final marked = {
+        'date': '2026-11-16',
+        'day_off': false,
+        'text': '1',
+        'outside': {'first': false, 'last': false, 'others': ['10:30']},
+        'location_off': {'first': true, 'last': false, 'others': []},
+        'location_note':
+            'Chấm công lúc 10:30 ngoài phạm vi công ty\nChấm công khi đã tắt định vị',
+      };
+      final day = SheetDay.fromJson(marked);
+      expect(day.outside, isTrue);
+      expect(day.locationOff, isTrue);
+      expect(day.locationNote, contains('ngoài phạm vi công ty'));
+
+      final cell = SheetCell.fromJson({
+        ...marked,
+        'is_today': false,
+        'is_final': true,
+        'excused': false,
+        'check_count': 2,
+        'late_minutes': 0,
+        'early_minutes': 0,
+      });
+      expect(cell.toSheetDay().outside, isTrue);
+      expect(cell.toSheetDay().locationOff, isTrue);
+      expect(cell.toSheetDay().locationNote, day.locationNote);
+
+      // An older server, or a day with nothing to say: no marks, no sentence.
+      final plain = SheetDay.fromJson({'date': '2026-11-17', 'text': '1'});
+      expect(plain.outside, isFalse);
+      expect(plain.locationOff, isFalse);
+      expect(plain.locationNote, isEmpty);
+      final none = SheetDay.fromJson({
+        'date': '2026-11-18',
+        'text': '1',
+        'outside': null,
+        'location_off': null,
+        'location_note': '',
+      });
+      expect(none.outside, isFalse);
+      expect(none.locationOff, isFalse);
+    });
+
     test('an empty day carries no checks and no verdict', () {
       final day = DaySummary.fromJson({
         'work_date': '2026-08-04',

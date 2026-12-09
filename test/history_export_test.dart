@@ -279,6 +279,23 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
+/// Choose a kind for the day list: its filter button opens the list of kinds
+/// (2026-12-08: one button in place of the row of chips), and the row whose spoken
+/// label is `<kind>, <n> người` chooses it and closes the list.
+Future<void> _chooseDayFilter(WidgetTester tester, String kind) async {
+  await _tap(tester, find.byType(AzFilterButton));
+  await _tap(
+    tester,
+    find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.button == true &&
+          (widget.properties.label ?? '').startsWith('$kind, ') &&
+          (widget.properties.label ?? '').endsWith(' người'),
+    ),
+  );
+}
+
 /// The header's button, in whichever form the window has it.
 Finder _exportButton() => find.byWidgetPredicate(
   (w) =>
@@ -679,7 +696,7 @@ void main() {
       final server = _FakeServer();
       await _pump(tester, server);
       // The three who have arrived today, earliest first: Đức, Thư, Hoàng.
-      await _tap(tester, find.widgetWithText(AzFilterChip, 'Chưa có giờ ra'));
+      await _chooseDayFilter(tester, 'Chưa có giờ ra');
 
       await _openExport(tester);
       expect(_chosen(tester, 'Danh sách đã lọc'), isTrue);
@@ -704,9 +721,12 @@ void main() {
       await _pump(tester, server);
       // Today's "Chưa có giờ ra", then the 19th, a day that is over: nobody on it is
       // waiting for a departure, so the list shows everybody again.
-      await _tap(tester, find.widgetWithText(AzFilterChip, 'Chưa có giờ ra'));
+      await _chooseDayFilter(tester, 'Chưa có giờ ra');
       await _chooseDay(tester, 19);
-      expect(find.widgetWithText(AzFilterChip, 'Chưa có giờ ra'), findsNothing);
+      expect(
+        tester.widget<AzFilterButton>(find.byType(AzFilterButton)).label,
+        isNull,
+      );
 
       await _openExport(tester);
       expect(_chosen(tester, 'Chấm công ngày 19/11/2026'), isTrue);

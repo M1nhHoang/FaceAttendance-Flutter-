@@ -388,6 +388,38 @@ class _AdminDayViewState extends State<AdminDayView>
     });
   }
 
+  /// A chip's height: the filter button's, and the month button's touch beside it.
+  static double _filterHeight(BuildContext context) =>
+      AppLayout.of(context).isTablet
+      ? AzFilterChip.tabletHeight
+      : AzFilterChip.phoneHeight;
+
+  /// The kinds the day can be filtered by, each with how many people it leaves: a
+  /// sheet on a phone, a dialog on a tablet. Only the kinds that have somebody on
+  /// this day are offered, as the chips were, and "Tất cả" always.
+  Future<void> _chooseFilter(DayRoster roster, DayFilter current) async {
+    const title = 'Lọc theo loại';
+    Widget choices(BuildContext context) => _FilterChoices(
+      chips: roster.chips,
+      selected: current,
+      onPick: (filter) => Navigator.of(context).pop(filter),
+    );
+    final picked = await showAzSheetOrDialog<DayFilter>(
+      context: context,
+      dialogWidth: 360,
+      sheet: (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          Text(title, style: AppType.detailTitle),
+          choices(context),
+        ],
+      ),
+      dialog: (context) => AzDialogFrame(title: title, body: choices(context)),
+    );
+    if (picked != null && mounted) setState(() => _filter = picked);
+  }
+
   void _openPerson(PersonDay day, PaneInfo pane) {
     setState(() => _pickedId = day.employeeId);
     if (pane.twoPane) return;
@@ -452,21 +484,44 @@ class _AdminDayViewState extends State<AdminDayView>
       controls: (context, pane) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // The label stands where the boards draw it, with the 12 that the boards
-          // leave under it before the strip. Those 12 are the button's own, so that
-          // a finger has 32 to hit (and the whole width of the row) and nothing
-          // moves. While there is no strip under it (the month is loading, or could
-          // not be read) the gap is the list's, and the button keeps to its label.
+          // The month, and on its right the filter (2026-12-08: one button in place
+          // of the row of chips under the strip, which ran off a phone's screen).
+          // The month's label stands where the boards draw it; beside the filter
+          // it takes a touch as tall as the filter button, the label centred. While
+          // there is no strip under it (the month is loading, or could not be read)
+          // there is no filter either, and the button keeps to its label.
           Padding(
             padding: EdgeInsets.symmetric(horizontal: pane.edge),
-            child: AzMonthButton(
-              label: 'Tháng ${_month.month}/${_month.year}',
-              onPressed: _chooseMonth,
-              roomBelow: data != null && date != null ? 12 : 0,
-              fullWidth: true,
+            child: Row(
+              children: [
+                AzMonthButton(
+                  label: 'Tháng ${_month.month}/${_month.year}',
+                  onPressed: _chooseMonth,
+                  minHeight: roster == null ? 0 : _filterHeight(context),
+                ),
+                if (roster != null) ...[
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: AzFilterButton(
+                        label: filter == DayFilter.all ? null : filter.label,
+                        count: filter == DayFilter.all
+                            ? null
+                            : roster.countOf(filter),
+                        // A day with nobody on it has nothing to filter.
+                        onPressed: roster.people.isEmpty
+                            ? null
+                            : () => _chooseFilter(roster, filter),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
           if (data != null && date != null) ...[
+            const SizedBox(height: 12),
             DayStrip(
               month: _month,
               today: data.today,
@@ -474,21 +529,6 @@ class _AdminDayViewState extends State<AdminDayView>
               onSelect: _chooseDay,
               edge: pane.edge,
             ),
-            if (roster != null && roster.people.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              AzFilterChipRow(
-                padding: EdgeInsets.symmetric(horizontal: pane.edge),
-                children: [
-                  for (final chip in roster.chips)
-                    AzFilterChip(
-                      label: chip.label,
-                      count: chip.count,
-                      selected: chip.filter == filter,
-                      onTap: () => setState(() => _filter = chip.filter),
-                    ),
-                ],
-              ),
-            ],
           ],
         ],
       ),
@@ -700,6 +740,30 @@ class _PersonLine extends StatelessWidget {
                       // A name is not cut short: it is what the line is about.
                       Text(day.name, style: AppType.bodyStrong),
                       if (group != null) Text(group, style: AppType.caption),
+                      // Where the day's phone checks were made, in the words of
+                      // the day's panel. The times on the right keep their place.
+                      if (facts.hasPlaceMark)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              if (facts.isOutside)
+                                const AzTag(
+                                  'Ngoài phạm vi',
+                                  tone: AzTagTone.red,
+                                  compact: true,
+                                ),
+                              if (facts.isLocationOff)
+                                const AzTag(
+                                  'Tắt định vị',
+                                  tone: AzTagTone.red,
+                                  compact: true,
+                                ),
+                            ],
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -801,6 +865,113 @@ class _TimeColumn extends StatelessWidget {
                 ),
               ),
             ),
+    );
+  }
+}
+
+/// The rows of the filter's sheet or dialog: each kind with how many people it
+/// leaves, the one in force marked. A tap chooses it and closes.
+///
+/// The rows are the staff form's list of choices (`_ChoiceRow` in `staff_form.dart`)
+/// with the count added on the right, in the chip's grey, so the two lists of
+/// choices in the app read the same.
+class _FilterChoices extends StatelessWidget {
+  const _FilterChoices({
+    required this.chips,
+    required this.selected,
+    required this.onPick,
+  });
+
+  final List<DayChipSpec> chips;
+  final DayFilter selected;
+  final ValueChanged<DayFilter> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (index, chip) in chips.indexed)
+          _FilterRow(
+            label: chip.label,
+            count: chip.count,
+            first: index == 0,
+            chosen: chip.filter == selected,
+            onTap: () => onPick(chip.filter),
+          ),
+      ],
+    );
+  }
+}
+
+class _FilterRow extends StatelessWidget {
+  const _FilterRow({
+    required this.label,
+    required this.count,
+    required this.first,
+    required this.chosen,
+    required this.onTap,
+  });
+
+  final String label;
+  final int count;
+  final bool first;
+  final bool chosen;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: chosen,
+      label: '$label, $count người',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: Material(
+        color: chosen ? AppPalette.accentTint : Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              border: first
+                  ? null
+                  : const Border(top: BorderSide(color: AppPalette.lineSoft)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: chosen ? AppType.bodyStrong : AppType.field,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  '$count',
+                  style: AppType.chipCount.copyWith(
+                    color: chosen ? AppPalette.accentInk : AppPalette.ink4,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                // The tick's room is kept on every row, so the counts stand in
+                // one column whichever row is chosen.
+                SizedBox(
+                  width: 20,
+                  child: chosen
+                      ? const AzIcon(
+                          AzIcons.checkCircle,
+                          size: 20,
+                          color: AppPalette.accent,
+                        )
+                      : null,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

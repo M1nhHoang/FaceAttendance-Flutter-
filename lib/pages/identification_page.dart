@@ -459,7 +459,13 @@ class _IdentificationPageState extends State<IdentificationPage>
       final fix = await _location.fixForCheck(
         onWaiting: () => _setCapture(_Capture.locating),
       );
-      traceLocation('phone check sends: ${fix ?? 'no coordinates'}');
+      // Without a position the server is told why: refused permission and a
+      // switched-off location are marked on the day for HR ("Tắt định vị"), a
+      // weak signal is not. Asked of the platform now, not remembered.
+      final missing = fix == null ? await _location.missingReason() : null;
+      traceLocation(
+        'phone check sends: ${fix ?? 'no coordinates, ${missing?.wire ?? 'reason unknown'}'}',
+      );
       _sentFix = fix;
       // Looked up for whatever the check carries, accurate or not: the card
       // shows the address of the place the check was sent from.
@@ -474,6 +480,7 @@ class _IdentificationPageState extends State<IdentificationPage>
         accuracy: fix?.accuracy,
         locationAge: fix?.age,
         mocked: fix?.mocked,
+        missing: missing,
       );
 
       if (!mounted) return;

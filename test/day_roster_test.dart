@@ -301,6 +301,52 @@ void main() {
       expect(_names(roster.visible(DayFilter.late, '')), ['Hồ Lê Minh Hoàng']);
       expect(_names(roster.visible(DayFilter.early, '')), ['Trần Quang Dương']);
     });
+
+    test('a check outside the office, or with location off, has a kind of its own, '
+        'before "Nghỉ phép"', () {
+      // On the 19th Hoàng checked in outside the office, and Dương left with location
+      // switched off: the marks the server puts on a cell (services/geofence.py).
+      final people = samplePeople();
+      List<Map<String, dynamic>> cellsOfPerson(int index) =>
+          (people[index]['cells'] as List).cast<Map<String, dynamic>>();
+      final hoang = cellsOfPerson(0);
+      hoang[18] = {
+        ...hoang[18],
+        'outside': {'first': true, 'last': false, 'others': <String>[]},
+        'location_note': 'Chấm công ngoài phạm vi công ty',
+      };
+      final duong = cellsOfPerson(1);
+      duong[18] = {
+        ...duong[18],
+        'location_off': {'first': false, 'last': true, 'others': <String>[]},
+        'location_note': 'Chấm công khi đã tắt định vị',
+      };
+      final roster = DayRoster.of(
+        CompanyMonth.fromJson(companyJson(people: people)),
+        DateTime(2026, 11, 19),
+      );
+      expect(labels(roster), [
+        'Tất cả 5',
+        'Đi trễ 1',
+        'Về sớm 1',
+        'Thiếu giờ ra 1',
+        'Vắng 1',
+        'Ngoài phạm vi văn phòng 1',
+        'Tắt định vị 1',
+        'Nghỉ phép 1',
+      ]);
+      expect(_names(roster.visible(DayFilter.outside, '')), ['Hồ Lê Minh Hoàng']);
+      expect(_names(roster.visible(DayFilter.locationOff, '')), ['Trần Quang Dương']);
+      expect(roster.countOf(DayFilter.outside), 1);
+      expect(roster.countOf(DayFilter.all), 5);
+    });
+
+    test('a day with no such check offers neither kind', () {
+      expect(
+        _roster(19).chips.map((c) => c.filter),
+        isNot(anyOf(contains(DayFilter.outside), contains(DayFilter.locationOff))),
+      );
+    });
   });
 
   group('the search', () {
