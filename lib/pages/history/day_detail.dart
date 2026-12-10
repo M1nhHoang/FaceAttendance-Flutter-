@@ -100,7 +100,7 @@ class DayDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final list = checks;
-    final labels = _labels(list);
+    final roles = _roles(list);
     final changes = actions;
     // The buttons are for the people who may use them, and a panel with none has no gap
     // where they would have been.
@@ -128,21 +128,15 @@ class DayDetail extends StatelessWidget {
           const _Loading()
         else if (list != null)
           for (var i = 0; i < list.length; i++)
-            // The tiles of a tablet held upright already show the first check
-            // and the last one, with their photographs, so the rows under them
-            // are only the others.
-            if (style != DayDetailStyle.section ||
-                (i != 0 && !_isDeparture(list, i)))
+            // The tiles of a tablet held upright already show the arrival (of each
+            // shift, on a day of shifts) and the departure, with their
+            // photographs, so the rows under them are only the others.
+            if (style != DayDetailStyle.section || !roles[i].inTile)
               _CheckRow(
                 check: list[i],
-                label: labels[i],
+                role: roles[i],
                 workDate: facts.date,
                 style: style,
-                // The late arrival and the early leave are amber, here as in
-                // the tiles.
-                flagged:
-                    (i == 0 && facts.flaggedLate) ||
-                    (_isDeparture(list, i) && facts.flaggedEarly),
               ),
         if (hasButtons) DayActionButtons(facts: facts, actions: changes),
       ],
@@ -165,18 +159,65 @@ class DayDetail extends StatelessWidget {
       list.length > 1 &&
       i == list.length - 1;
 
-  List<String> _labels(List<TimeCheck>? list) {
+  /// What each check of [list] was for the day, read the way the web page's timeline
+  /// reads it: the first check is the arrival and the last of a closed day the
+  /// departure; on a day of shifts, the check that started each shift is that shift's
+  /// arrival (matched by its time to the shift's `arrival_at`), and the last check is
+  /// the departure only when the departure is known: a return from lunch with no
+  /// check-out after it is the afternoon's arrival and not a departure.
+  List<_CheckRole> _roles(List<TimeCheck>? list) {
     if (list == null) return const [];
     return [
-      for (var i = 0; i < list.length; i++)
-        i == 0
-            ? 'Vào'
-            : (_isDeparture(list, i) ? 'Ra' : 'Lượt chấm công'),
+      for (var i = 0; i < list.length; i++) _roleOf(list, i),
     ];
   }
 
-  /// "Giờ vào" and "Giờ ra": the two tiles under the date on a tablet.
+  _CheckRole _roleOf(List<TimeCheck> list, int i) {
+    if (facts.hasShifts) {
+      final shift = facts.shiftStartedAt(list[i].loggedAt);
+      if (shift != null) {
+        return _CheckRole(
+          label: 'Vào ${shiftName(shift)}',
+          side: CheckSide.arrival,
+          shift: shift,
+          // The late shift's arrival is amber, here as in its tile.
+          flagged: facts.shiftLine(shift).strong,
+        );
+      }
+    } else if (i == 0) {
+      return _CheckRole(
+        label: 'Vào',
+        side: CheckSide.arrival,
+        flagged: facts.flaggedLate,
+      );
+    }
+    if (_isDeparture(list, i)) {
+      return _CheckRole(
+        label: 'Ra',
+        side: CheckSide.departure,
+        flagged: facts.flaggedEarly,
+      );
+    }
+    return const _CheckRole(label: 'Lượt chấm công');
+  }
+
+  /// The check of [list] that started the shift at [index], or null.
+  TimeCheck? _shiftCheck(List<TimeCheck>? list, int index) {
+    if (list == null) return null;
+    for (final check in list) {
+      if (facts.shiftStartedAt(check.loggedAt) == index) return check;
+    }
+    return null;
+  }
+
+  /// "Giờ vào" and "Giờ ra": the two tiles under the date on a tablet. A day of
+  /// shifts has three: "Vào ca sáng", "Vào ca chiều" and "Giờ ra". The server gives a
+  /// policy exactly those two shifts (the evening is not built, 2026-12-10); a day
+  /// with any other number keeps the two tiles rather than name one wrongly.
   Widget _timePair(List<TimeCheck>? list) {
+    if (facts.hasShifts && facts.shiftFacts.length == 2) {
+      return _shiftTimes(list);
+    }
     final section = style == DayDetailStyle.section;
     final size = section ? AzTimeCellSize.large : AzTimeCellSize.compact;
 
@@ -224,6 +265,106 @@ class DayDetail extends StatelessWidget {
       ),
     );
   }
+
+  /// The three tiles of a day of shifts: "Vào ca sáng", "Vào ca chiều" and "Giờ ra".
+  ///
+  /// A shift's tile says its line ([DayFacts.shiftLine]): the arrival, amber when the
+  /// shift was started late; "Vắng" in red for a shift of a working day not worked;
+  /// "?" in amber for one worked without its arrival check. A shift with nothing to
+  /// say yet (the afternoon of a day still open) is left empty, as a departure that
+  /// has not come is (3.2.2). Held upright, each tile has the photograph and the place
+  /// of its check under the time, the photograph above the place: a third of the
+  /// width leaves too little beside a photograph for the name of a machine.
+  Widget _shiftTimes(List<TimeCheck>? list) {
+    final section = style == DayDetailStyle.section;
+    final size = section ? AzTimeCellSize.large : AzTimeCellSize.compact;
+
+    Widget shiftCell(int index) {
+      final line = facts.shiftLine(index);
+      final check = _shiftCheck(list, index);
+      final label = 'Vào ${shiftName(index)}';
+      return AzTimeCell(
+        label: label,
+        value: line.kind == ShiftLineKind.none ? null : line.text,
+        nextDay: line.nextDay,
+        size: size,
+        shrinkToFit: true,
+        valueColor: !line.strong
+            ? AppPalette.ink
+            : (line.kind == ShiftLineKind.absent
+                  ? AppPalette.danger
+                  : AppPalette.warn),
+        below: section && check != null
+            ? _PlaceBlock(
+                check: check,
+                label: label,
+                workDate: facts.date,
+                stacked: true,
+              )
+            : null,
+      );
+    }
+
+    final state = facts.departureState;
+    TimeCheck? atDeparture;
+    if (list != null && list.isNotEmpty && _isDeparture(list, list.length - 1)) {
+      atDeparture = list.last;
+    }
+    return AzTimePair(
+      gap: section ? 12 : 10,
+      first: shiftCell(0),
+      second: shiftCell(1),
+      third: AzTimeCell(
+        label: 'Giờ ra',
+        value: switch (state) {
+          DepartureState.known => facts.departure!.hm,
+          DepartureState.unknown => '?',
+          _ => null,
+        },
+        nextDay: state == DepartureState.known && facts.departure!.nextDay,
+        size: size,
+        shrinkToFit: true,
+        valueColor: (facts.flaggedEarly || facts.flaggedMissing)
+            ? AppPalette.warn
+            : AppPalette.ink,
+        below: section && atDeparture != null
+            ? _PlaceBlock(
+                check: atDeparture,
+                label: 'Ra',
+                workDate: facts.date,
+                stacked: true,
+              )
+            : null,
+      ),
+    );
+  }
+}
+
+/// What one check was for the day: the arrival (of a shift, on a day of shifts), the
+/// departure, or neither, with the words a row says it in.
+@immutable
+class _CheckRole {
+  const _CheckRole({
+    required this.label,
+    this.side,
+    this.shift,
+    this.flagged = false,
+  });
+
+  /// "Vào", "Vào ca sáng", "Vào ca chiều", "Ra" or "Lượt chấm công".
+  final String label;
+
+  /// Which end of the day, or of a shift, the check was; null for a check in between.
+  final CheckSide? side;
+
+  /// The shift the check started, by its position, on a day of shifts.
+  final int? shift;
+
+  /// The time made the day late (this shift late) or early: amber.
+  final bool flagged;
+
+  /// The tiles of a tablet held upright show this check already.
+  bool get inTile => side != null;
 }
 
 /// The date, and the status words to the right of it.
@@ -323,21 +464,21 @@ class _PersonHeading extends StatelessWidget {
 class _CheckRow extends StatelessWidget {
   const _CheckRow({
     required this.check,
-    required this.label,
+    required this.role,
     required this.workDate,
     required this.style,
-    required this.flagged,
   });
 
   final TimeCheck check;
 
-  /// "Vào", "Ra" or "Lượt chấm công".
-  final String label;
+  /// What the check was for the day: its words ("Vào", "Vào ca chiều", "Ra",
+  /// "Lượt chấm công") and whether its time made the day late or early.
+  final _CheckRole role;
   final DateTime workDate;
   final DayDetailStyle style;
 
-  /// The time is the one that made the day late or early.
-  final bool flagged;
+  String get label => role.label;
+  bool get flagged => role.flagged;
 
   bool get _phone => style == DayDetailStyle.phone;
 
@@ -382,10 +523,10 @@ class _CheckRow extends StatelessWidget {
         _Face(check: check, style: style, label: label, workDate: workDate),
         const SizedBox(width: 12),
         Expanded(child: text),
-        if (_phone && (label == 'Vào' || label == 'Ra')) ...[
+        if (_phone && role.side != null) ...[
           const SizedBox(width: 8),
           AzIcon(
-            label == 'Vào' ? AzIcons.logIn : AzIcons.logOut,
+            role.side == CheckSide.arrival ? AzIcons.logIn : AzIcons.logOut,
             size: 20,
             color: AppPalette.ok,
           ),
@@ -490,37 +631,50 @@ class _PlaceBlock extends StatelessWidget {
     required this.check,
     required this.label,
     required this.workDate,
+    this.stacked = false,
   });
 
   final TimeCheck check;
 
-  /// "Vào" for the arrival's tile, "Ra" for the departure's.
+  /// "Vào" for the arrival's tile, "Ra" for the departure's ("Vào ca sáng", "Vào ca
+  /// chiều" on a day of shifts).
   final String label;
   final DateTime workDate;
 
+  /// The photograph above the place and not beside it: a tile that is a third of the
+  /// panel (a day of shifts) leaves the words too little room beside a photograph.
+  final bool stacked;
+
   @override
   Widget build(BuildContext context) {
+    final face = _Face(
+      check: check,
+      style: DayDetailStyle.section,
+      label: label,
+      workDate: workDate,
+    );
+    final place = _PlaceLines(
+      check: check,
+      // 13 on 18; the machine is a notch darker and heavier than the page's
+      // plain grey, as the board has it.
+      style: AppType.dialogSubtitle,
+      machineStyle: AppType.dialogSubtitle.copyWith(
+        color: AppPalette.ink2,
+        fontWeight: FontWeight.w500,
+      ),
+    );
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 10,
+        children: [face, place],
+      );
+    }
     return Row(
       children: [
-        _Face(
-          check: check,
-          style: DayDetailStyle.section,
-          label: label,
-          workDate: workDate,
-        ),
+        face,
         const SizedBox(width: 12),
-        Expanded(
-          child: _PlaceLines(
-            check: check,
-            // 13 on 18; the machine is a notch darker and heavier than the page's
-            // plain grey, as the board has it.
-            style: AppType.dialogSubtitle,
-            machineStyle: AppType.dialogSubtitle.copyWith(
-              color: AppPalette.ink2,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
+        Expanded(child: place),
       ],
     );
   }

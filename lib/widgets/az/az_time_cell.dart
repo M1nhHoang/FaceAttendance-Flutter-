@@ -38,7 +38,13 @@ class AzTimeCell extends StatelessWidget {
     this.size = AzTimeCellSize.compact,
     this.valueColor = AppPalette.ink,
     this.below,
+    this.shrinkToFit = false,
   });
+
+  /// The value is made smaller where the cell is too narrow for it, and never cut:
+  /// for a cell that is a third of the panel's width (a day of shifts), which at the
+  /// narrowest phone and the largest text size is narrower than a time.
+  final bool shrinkToFit;
 
   final String label;
 
@@ -97,6 +103,16 @@ class AzTimeCell extends StatelessWidget {
                 style: base.copyWith(color: valueColor),
               ),
             )
+          else if (shrinkToFit && text != null && text.isNotEmpty)
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                text,
+                maxLines: 1,
+                style: base.copyWith(color: valueColor),
+              ),
+            )
           else
             Text(
               text == null || text.isEmpty ? ' ' : text,
@@ -111,16 +127,22 @@ class AzTimeCell extends StatelessWidget {
 }
 
 /// "Giờ vào" and "Giờ ra" side by side, the same width each.
+///
+/// A day of shifts has three: "Vào ca sáng", "Vào ca chiều" and "Giờ ra" ([third]).
 class AzTimePair extends StatelessWidget {
   const AzTimePair({
     super.key,
     required this.first,
     required this.second,
+    this.third,
     this.gap = 10,
   });
 
   final Widget first;
   final Widget second;
+
+  /// A third cell after [second], the same width as the other two.
+  final Widget? third;
 
   /// 10 between compact cells, 12 between large ones.
   final double gap;
@@ -137,6 +159,10 @@ class AzTimePair extends StatelessWidget {
           Expanded(child: first),
           SizedBox(width: gap),
           Expanded(child: second),
+          if (third != null) ...[
+            SizedBox(width: gap),
+            Expanded(child: third!),
+          ],
         ],
       ),
     );

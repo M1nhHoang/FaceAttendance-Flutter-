@@ -33,11 +33,15 @@ class ViolationTotal {
 /// day. The wording depends on what kinds of violation the days are.
 ///
 /// * All of one kind: "12 ngày vắng", "3 ngày đi trễ", "2 ngày về sớm", "2 ngày thiếu
-///   giờ ra".
-/// * Only days with nobody there and days with one check: "7 vắng · 2 thiếu", the
-///   counts of each (the board's way of saying both, in the room a tag has).
+///   giờ ra" (or "2 ngày thiếu lượt", see [missingWords]).
+/// * Only days with nobody there and days with a missing check: "7 vắng · 2 thiếu",
+///   the counts of each (the board's way of saying both, in the room a tag has).
 /// * Anything else, which has a lateness or an early leave among other things: "3 vi
 ///   phạm".
+///
+/// Absence is counted as the web page counts a person's month: a day nobody came is
+/// a day, a shift not worked is half of one ("0.5 ngày vắng"). A missing check is a
+/// missing departure or a shift worked without its arrival check, at most one a day.
 ///
 /// Nothing is worked out here. Which kind a day is, is [ViolationDay]'s reading of the
 /// penalties the server judged the day with.
@@ -58,13 +62,39 @@ ViolationTotal violationTotal(List<ViolationDay> days) {
   if (kinds == 1) {
     if (late > 0) return ViolationTotal('$all ngày đi trễ', DayChipTone.bad);
     if (early > 0) return ViolationTotal('$all ngày về sớm', DayChipTone.bad);
-    if (absent > 0) return ViolationTotal('$all ngày vắng', DayChipTone.bad);
-    return ViolationTotal('$all ngày thiếu giờ ra', DayChipTone.warn);
+    if (absent > 0) {
+      return ViolationTotal('${absentDaysText(days)} ngày vắng', DayChipTone.bad);
+    }
+    return ViolationTotal('$all ngày ${missingWords(days)}', DayChipTone.warn);
   }
   if (kinds == 2 && absent > 0 && missing > 0) {
-    return ViolationTotal('$absent vắng · $missing thiếu', DayChipTone.bad);
+    return ViolationTotal(
+      '${absentDaysText(days)} vắng · $missing thiếu',
+      DayChipTone.bad,
+    );
   }
   return ViolationTotal('$all vi phạm', DayChipTone.bad);
+}
+
+/// What a total calls the missing checks of [days]: "thiếu giờ ra" when every one of
+/// them is a departure that was never recorded, as it always was; "thiếu lượt" when
+/// one is a shift worked without its arrival check, the short form of the chip's
+/// "Thiếu lượt chấm công", as "thiếu" is of both in "7 vắng · 2 thiếu". The words of
+/// the chip itself do not fit the pill beside a name on the narrowest phone at the
+/// largest text size (the longest total, "12 ngày thiếu giờ ra", leaves the name 76
+/// dp there).
+String missingWords(Iterable<ViolationDay> days) =>
+    days.any((day) => day.isMissing && day.row.uncheckedShifts > 0)
+    ? 'thiếu lượt'
+    : 'thiếu giờ ra';
+
+/// The absence of [days] in days, as the web page prints a person's "Vắng": "2",
+/// "0.5", "1.5".
+String absentDaysText(Iterable<ViolationDay> days) {
+  final total = days.fold<double>(0, (sum, day) => sum + day.absentDays);
+  return total == total.roundToDouble()
+      ? '${total.round()}'
+      : total.toStringAsFixed(1);
 }
 
 /// One person of the violations list: who they are, and the days of the month that the
@@ -120,11 +150,11 @@ class PersonViolations {
         DayChipTone.bad,
       ),
       ViolationFilter.absent => ViolationTotal(
-        '$count ngày vắng',
+        '${absentDaysText(days)} ngày vắng',
         DayChipTone.bad,
       ),
       ViolationFilter.missing => ViolationTotal(
-        '$count ngày thiếu giờ ra',
+        '$count ngày ${missingWords(days)}',
         DayChipTone.warn,
       ),
     };

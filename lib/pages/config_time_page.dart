@@ -48,8 +48,17 @@ class _ConfigTimePageState extends State<ConfigTimePage>
   int? _groupId;
   WorkPolicy? _current;
 
-  ClockTime _startTime = const ClockTime(8, 0);
-  ClockTime _endTime = const ClockTime(17, 0);
+  /// The day as two shifts, which is the only kind of day a new version has (the
+  /// user's design of 2026-12-09; the web page's form has no other either).
+  ShiftSpan _morning = _defaultShifts[0];
+  ShiftSpan _afternoon = _defaultShifts[1];
+
+  /// "Được chấm công vào ca trước", in minutes.
+  int _leadMinutes = WorkPolicy.defaultShiftLeadMinutes;
+
+  /// "Mốc tính 0.5 công", per shift, in minutes.
+  int _halfDayMinutes = _defaultShiftHalfDayMinutes;
+
   int _lateGraceMinutes = 15;
   int _earlyGraceMinutes = 15;
   int _lateQuota = 3;
@@ -72,6 +81,34 @@ class _ConfigTimePageState extends State<ConfigTimePage>
   bool _isSuccess = true;
 
   static const _dayNames = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+
+  /// The shifts a version starts from when it has none of its own: the user's
+  /// defaults, the web page's `DEFAULT_SHIFTS`.
+  static const _defaultShifts = [
+    ShiftSpan(ClockTime(8, 30), ClockTime(12, 0)),
+    ShiftSpan(ClockTime(13, 0), ClockTime(17, 0)),
+  ];
+
+  /// Two hours a shift, the user's per-shift threshold (2026-12-10), for a version
+  /// that moves to shifts: its old value measured a whole day.
+  static const _defaultShiftHalfDayMinutes = 120;
+
+  /// The shifts the form starts from for [policy]: its own, or for a version that has
+  /// none its day split at the user's lunch, 12:00 to 13:00, so that a group moving
+  /// to shifts keeps its own start and end (the web page's `formShifts`). A day that
+  /// does not reach across that hour starts from the defaults.
+  static List<ShiftSpan> _formShifts(WorkPolicy policy) {
+    final own = policy.shifts;
+    if (own != null && own.length >= 2) return own;
+    final start = policy.startTime;
+    final end = policy.endTime;
+    final lunch = _defaultShifts[0].end;
+    final back = _defaultShifts[1].start;
+    if (start.compareTo(lunch) >= 0 || end.compareTo(back) <= 0) {
+      return _defaultShifts;
+    }
+    return [ShiftSpan(start, lunch), ShiftSpan(back, end)];
+  }
 
   /// Seven chips cannot each be 44 wide across a phone, so the height carries
   /// the minimum touch target on its own.
@@ -148,8 +185,18 @@ class _ConfigTimePageState extends State<ConfigTimePage>
   }
 
   void _adoptPolicy(WorkPolicy policy) {
-    _startTime = policy.startTime;
-    _endTime = policy.endTime;
+    final shifts = _formShifts(policy);
+    final hasShifts = policy.shifts != null && policy.shifts!.length >= 2;
+    _morning = shifts[0];
+    _afternoon = shifts[1];
+    // A version without shifts has neither of these as the form means them: its
+    // half-day threshold measured a whole day.
+    _leadMinutes = hasShifts
+        ? policy.shiftLeadMinutes
+        : WorkPolicy.defaultShiftLeadMinutes;
+    _halfDayMinutes = hasShifts
+        ? policy.halfDayMinutes
+        : _defaultShiftHalfDayMinutes;
     _lateGraceMinutes = policy.lateGraceMinutes;
     _earlyGraceMinutes = policy.earlyGraceMinutes;
     _lateQuota = policy.lateQuotaPerMonth;
@@ -177,8 +224,13 @@ class _ConfigTimePageState extends State<ConfigTimePage>
     }
   }
 
-  Future<void> _selectTime(bool isStart) async {
-    final initial = isStart ? _startTime : _endTime;
+  /// Picks one end of a shift: [afternoon] or the morning, its start or its end.
+  Future<void> _selectTime({
+    required bool afternoon,
+    required bool start,
+  }) async {
+    final shift = afternoon ? _afternoon : _morning;
+    final initial = start ? shift.start : shift.end;
     final picked = await showTimePicker(
       context: context,
       initialTime: TimeOfDay(hour: initial.hour, minute: initial.minute),
@@ -188,12 +240,28 @@ class _ConfigTimePageState extends State<ConfigTimePage>
       // Stays a ClockTime: its `format()` is the zero-padded HH:MM that
       // POST /policies accepts, and nothing else on the wire will do.
       final value = ClockTime(picked.hour, picked.minute);
-      if (isStart) {
-        _startTime = value;
+      final changed = start
+          ? ShiftSpan(value, shift.end)
+          : ShiftSpan(shift.start, value);
+      if (afternoon) {
+        _afternoon = changed;
       } else {
-        _endTime = value;
+        _morning = changed;
       }
     });
+  }
+
+  /// What is wrong with the two shifts, in the words of the web page's form, or null.
+  /// Each starts before it ends, and the afternoon once the morning is over.
+  String? get _shiftProblem {
+    if (_morning.start.compareTo(_morning.end) >= 0 ||
+        _afternoon.start.compareTo(_afternoon.end) >= 0) {
+      return 'Giờ bắt đầu ca phải trước giờ kết thúc ca.';
+    }
+    if (_afternoon.start.compareTo(_morning.end) < 0) {
+      return 'Ca chiều phải bắt đầu từ khi ca sáng kết thúc trở đi.';
+    }
+    return null;
   }
 
   Future<void> _pickEffectiveFrom() async {
@@ -213,13 +281,17 @@ class _ConfigTimePageState extends State<ConfigTimePage>
 
   Future<void> _save() async {
     // There is no Form and no validators on this page: these two checks are the
-    // whole client-side gate, and they run in this order before any request.
-    if (_startTime.compareTo(_endTime) >= 0) {
-      _report('Giờ vào phải trước giờ ra', false);
+    // whole client-side gate, and they run in this order before any request. Every
+    // other limit (the minutes a check may come before a shift, the half-day
+    // threshold against the shortest shift, the grace and the allowances) is the
+    // server's, and its sentence is what the operator reads.
+    final shiftProblem = _shiftProblem;
+    if (shiftProblem != null) {
+      _report(shiftProblem, false);
       return;
     }
     if (_workingDays.isEmpty) {
-      _report('Chọn ít nhất một ngày làm việc', false);
+      _report('Chọn ít nhất một ngày làm việc.', false);
       return;
     }
 
@@ -228,8 +300,10 @@ class _ConfigTimePageState extends State<ConfigTimePage>
       await Api.policies.createPolicy(
         groupId: _groupId,
         effectiveFrom: _effectiveFrom,
-        startTime: _startTime,
-        endTime: _endTime,
+        // The day's start and end are the server's to work out from the shifts.
+        shifts: [_morning, _afternoon],
+        shiftLeadMinutes: _leadMinutes,
+        halfDayMinutes: _halfDayMinutes,
         workingDays: _workingDays.toList()..sort(),
         lateGraceMinutes: _lateGraceMinutes,
         earlyGraceMinutes: _earlyGraceMinutes,
@@ -395,21 +469,19 @@ class _ConfigTimePageState extends State<ConfigTimePage>
       children: [
         if (_groups.length > 1 || _current != null) _provenanceSection(),
 
+        // The day as two shifts (the web page's "Ca làm"): each one's start and
+        // end side by side, then how early a check already starts a shift.
         AzSection(
-          title: 'Giờ làm việc',
+          title: 'Ca làm',
           children: [
-            AzPickerField(
-              label: 'Giờ vào',
-              value: _startTime.format(),
-              icon: Icons.schedule,
-              onTap: () => _selectTime(true),
-            ),
+            _shiftRow(afternoon: false),
             const SizedBox(height: AppSpace.lg),
-            AzPickerField(
-              label: 'Giờ ra',
-              value: _endTime.format(),
-              icon: Icons.schedule,
-              onTap: () => _selectTime(false),
+            _shiftRow(afternoon: true),
+            const SizedBox(height: AppSpace.lg),
+            _NumberField(
+              label: 'Được chấm công vào ca trước',
+              value: _leadMinutes,
+              onChanged: (value) => setState(() => _leadMinutes = value),
             ),
           ],
         ),
@@ -417,15 +489,14 @@ class _ConfigTimePageState extends State<ConfigTimePage>
         AzSection(
           title: 'Thời gian linh động',
           children: [
+            // Lateness inside this window still spends one of the month's
+            // allowances under the current server setting: grace IS the
+            // allowance mechanism, as it was in v1. Said here and not on the page
+            // (3.2.1: labels and values only).
             _NumberField(
-              label: 'Cho phép vào muộn',
+              label: 'Cho phép đi trễ',
               value: _lateGraceMinutes,
               onChanged: (value) => setState(() => _lateGraceMinutes = value),
-              // Worth stating where it is edited: under the current server
-              // setting, being inside this window still spends one of the
-              // month's allowances -- grace IS the allowance mechanism, as it
-              // was in v1.
-              help: 'Trong khoảng này vẫn tính là dùng 1 lượt cho phép',
             ),
             const SizedBox(height: AppSpace.lg),
             _NumberField(
@@ -440,7 +511,7 @@ class _ConfigTimePageState extends State<ConfigTimePage>
           title: 'Lượt cho phép mỗi tháng',
           children: [
             _NumberField(
-              label: 'Số lần vào muộn',
+              label: 'Số lần đi trễ',
               value: _lateQuota,
               suffix: 'lần',
               onChanged: (value) => setState(() => _lateQuota = value),
@@ -455,24 +526,35 @@ class _ConfigTimePageState extends State<ConfigTimePage>
           ],
         ),
 
+        // Each shift worked for this long earns half a day.
+        AzSection(
+          title: 'Ngày công',
+          children: [
+            _HoursField(
+              label: 'Mốc tính 0.5 công',
+              minutes: _halfDayMinutes,
+              onChanged: (value) => setState(() => _halfDayMinutes = value),
+            ),
+          ],
+        ),
+
         AzSection(
           title: 'Tính giờ',
           children: [
+            // Measured from the first check to the last, a mid-day absence
+            // included; the day target of the presence bar on the attendance tab.
             _NumberField(
               label: 'Số phút tối thiểu / ngày',
               value: _minWorkedMinutes,
               onChanged: (value) => setState(() => _minWorkedMinutes = value),
-              // The trade-off this figure now carries, said where it is set.
-              help:
-                  'Tính từ lượt chấm đầu đến lượt cuối, gồm cả thời gian ra ngoài',
             ),
             const SizedBox(height: AppSpace.lg),
+            // A check before this hour belongs to the working day before.
             _NumberField(
               label: 'Giờ bắt đầu ngày mới',
               value: _dayBoundaryHour,
               suffix: 'giờ',
               onChanged: (value) => setState(() => _dayBoundaryHour = value),
-              help: 'Lượt chấm trước giờ này thuộc về ngày làm việc hôm trước',
             ),
           ],
         ),
@@ -491,6 +573,45 @@ class _ConfigTimePageState extends State<ConfigTimePage>
           // second tap 409'd on the range the first one had just claimed.
           busy: _saving,
           onPressed: _save,
+        ),
+      ],
+    );
+  }
+
+  /// The hours of [policy], a line for each shift ("Ca sáng 08:30 - 12:00"), or the
+  /// day's ("Giờ làm 08:00 - 17:30") for a version without shifts.
+  static List<String> _currentHours(WorkPolicy policy) {
+    final shifts = policy.shifts;
+    if (shifts == null) return ['Giờ làm ${policy.hoursText}'];
+    return [
+      for (var i = 0; i < shifts.length; i++)
+        '${shiftLabel(i)} ${shifts[i].text}',
+    ];
+  }
+
+  /// One shift's start and end, side by side: "Bắt đầu ca sáng", "Kết thúc ca sáng".
+  Widget _shiftRow({required bool afternoon}) {
+    final shift = afternoon ? _afternoon : _morning;
+    final name = shiftName(afternoon ? 1 : 0);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: AzPickerField(
+            label: 'Bắt đầu $name',
+            value: shift.start.format(),
+            icon: Icons.schedule,
+            onTap: () => _selectTime(afternoon: afternoon, start: true),
+          ),
+        ),
+        const SizedBox(width: AppSpace.md),
+        Expanded(
+          child: AzPickerField(
+            label: 'Kết thúc $name',
+            value: shift.end.format(),
+            icon: Icons.schedule,
+            onTap: () => _selectTime(afternoon: afternoon, start: false),
+          ),
         ),
       ],
     );
@@ -541,6 +662,11 @@ class _ConfigTimePageState extends State<ConfigTimePage>
             '${DateFormat('dd/MM/yyyy').format(_current!.effectiveFrom)}',
             style: AppText.meta,
           ),
+          // Its hours, a line for each shift, because the form below always has
+          // shifts: a version without them starts the form from its day split at
+          // lunch, and would otherwise look as if it had them already.
+          for (final line in _currentHours(_current!))
+            Text(line, style: AppText.meta),
         ],
       ],
     );
@@ -598,45 +724,15 @@ class _ConfigTimePageState extends State<ConfigTimePage>
   /// The one consequential field on the form.
   ///
   /// It is the difference between changing the rules and rewriting days that
-  /// have already been judged, so it keeps a section to itself and an amber
-  /// callout -- the emphasis the old amber card carried, now on the sentence
-  /// that explains it.
+  /// have already been judged (they keep the version that judged them), so it
+  /// keeps a section to itself. The sentence that used to explain it under the
+  /// field is gone with the page's other notes (3.2.1: labels and values only).
   Widget _effectiveFromField() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        AzPickerField(
-          label: 'Áp dụng từ ngày',
-          value: DateFormat('dd/MM/yyyy').format(_effectiveFrom),
-          icon: Icons.event_available,
-          onTap: _pickEffectiveFrom,
-        ),
-        const SizedBox(height: AppSpace.md),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpace.md,
-            vertical: AppSpace.sm,
-          ),
-          decoration: BoxDecoration(
-            color: AppColors.warningSoft,
-            borderRadius: BorderRadius.circular(AppRadius.xs),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(Icons.history, size: 18, color: AppColors.warning),
-              const SizedBox(width: AppSpace.sm),
-              Expanded(
-                child: Text(
-                  'Quy định cũ vẫn giữ nguyên cho những ngày đã chốt trước đó.',
-                  style: AppText.meta.copyWith(color: AppColors.inkMuted),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
+    return AzPickerField(
+      label: 'Áp dụng từ ngày',
+      value: DateFormat('dd/MM/yyyy').format(_effectiveFrom),
+      icon: Icons.event_available,
+      onTap: _pickEffectiveFrom,
     );
   }
 
@@ -737,14 +833,12 @@ class _NumberField extends StatefulWidget {
     required this.value,
     required this.onChanged,
     this.suffix = 'phút',
-    this.help,
   });
 
   final String label;
   final int value;
   final ValueChanged<int> onChanged;
   final String suffix;
-  final String? help;
 
   @override
   State<_NumberField> createState() => _NumberFieldState();
@@ -796,10 +890,6 @@ class _NumberFieldState extends State<_NumberField> {
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           style: AppText.scaled(AppText.body, isTablet),
           decoration: InputDecoration(
-            helperText: widget.help,
-            // The help lines are product copy about a real trade-off, not a
-            // hint; one line would ellipsise them into nonsense.
-            helperMaxLines: 3,
             suffixText: widget.suffix,
             suffixStyle: AppText.label.copyWith(color: AppColors.inkFaint),
           ),
@@ -815,6 +905,110 @@ class _NumberFieldState extends State<_NumberField> {
       ],
     );
   }
+}
+
+/// A number of hours, whole or with a fraction ("2", "2.5", "3,5"), drawn as the
+/// [_NumberField] is, and kept in minutes: the "Mốc tính 0.5 công" of the web page's
+/// form, which reads it the same way (`parseHours` in `app.js`).
+///
+/// What does not read as hours is dropped, as a box being retyped keeps its last
+/// value in [_NumberField]: an empty box, or "2." halfway to "2.5", is not 0.
+class _HoursField extends StatefulWidget {
+  const _HoursField({
+    required this.label,
+    required this.minutes,
+    required this.onChanged,
+  });
+
+  final String label;
+
+  /// The value, in minutes.
+  final int minutes;
+  final ValueChanged<int> onChanged;
+
+  @override
+  State<_HoursField> createState() => _HoursFieldState();
+}
+
+class _HoursFieldState extends State<_HoursField> {
+  late final TextEditingController _controller = TextEditingController(
+    text: hoursText(widget.minutes),
+  );
+
+  @override
+  void didUpdateWidget(_HoursField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // As in [_NumberField]: the page rebuilds on every accepted keystroke, and a
+    // box that says the same value in other words ("2,5") is left as typed.
+    if (parseHours(_controller.text) != widget.minutes) {
+      _controller.text = hoursText(widget.minutes);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isTablet = AppBreakpoint.isTablet(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: _labelGap),
+          child: Text(
+            widget.label,
+            style: AppText.scaled(AppText.label, isTablet),
+          ),
+        ),
+        TextField(
+          controller: _controller,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+          ],
+          style: AppText.scaled(AppText.body, isTablet),
+          decoration: InputDecoration(
+            suffixText: 'tiếng',
+            suffixStyle: AppText.label.copyWith(color: AppColors.inkFaint),
+          ),
+          onChanged: (raw) {
+            final minutes = parseHours(raw);
+            if (minutes != null) widget.onChanged(minutes);
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// Minutes as the hours the form shows them: 120 -> "2", 150 -> "2.5", 210 ->
+/// "3.5" (the web page's `hoursText`).
+@visibleForTesting
+String hoursText(int minutes) {
+  final hours = minutes / 60;
+  final rounded = (hours * 100).round() / 100;
+  if (rounded == rounded.roundToDouble()) return '${rounded.round()}';
+  var text = rounded.toStringAsFixed(2);
+  while (text.endsWith('0')) {
+    text = text.substring(0, text.length - 1);
+  }
+  return text;
+}
+
+/// "2", "2.5" or "2,5" hours as minutes, or null when it is not a number of hours
+/// (the web page's `parseHours`, with its floor at 0 and its ceiling of a day).
+@visibleForTesting
+int? parseHours(String text) {
+  final match = RegExp(r'^\s*(\d+)([.,](\d+))?\s*$').firstMatch(text);
+  if (match == null) return null;
+  final hours = double.parse(text.trim().replaceAll(',', '.'));
+  final minutes = (hours * 60).round();
+  return minutes >= 0 && minutes <= 1440 ? minutes : null;
 }
 
 /// The register-device prompt.

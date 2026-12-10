@@ -90,6 +90,11 @@ class ViolationLine extends StatelessWidget {
                             departure: clocks.departure,
                             style: _timesStyle,
                           ),
+                        // A day of shifts: what its shifts add, on a line of its
+                        // own, as the web page's calendar puts it under the day's
+                        // two ends.
+                        if (day.shiftNote case final note?)
+                          ShiftNoteLine(note: note, style: _timesStyle),
                       ],
                     ),
                   ),
@@ -124,6 +129,36 @@ class ViolationLine extends StatelessWidget {
     color: AppPalette.ink3,
     fontFeatures: const [FontFeature.tabularFigures()],
   );
+}
+
+/// The line a day of shifts adds under its times: "Vắng chiều", "Chiều 13:24",
+/// "Chiều ?" ([ShiftNote]), in the grey of the times above it. As for those, the tags
+/// on the right say what broke a rule.
+class ShiftNoteLine extends StatelessWidget {
+  const ShiftNoteLine({super.key, required this.note, required this.style});
+
+  final ShiftNote note;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final clock = note.clock;
+    // Made smaller only where the room beside the tags is too small for it, as the
+    // times above are.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: clock == null
+          ? Text(note.text, style: style)
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('${note.text} ', style: style),
+                AzClock(clock.hm, nextDay: clock.nextDay, style: style),
+              ],
+            ),
+    );
+  }
 }
 
 /// "07:46 → 16:53" under the date, or the arrival alone when the day has no

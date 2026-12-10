@@ -714,7 +714,7 @@ void main() {
         'Tất cả 5',
         'Đi trễ 1',
         'Về sớm 1',
-        'Thiếu giờ ra 1',
+        'Thiếu lượt chấm công 1',
         'Vắng 1',
         'Nghỉ phép 1',
       ]);
@@ -1421,7 +1421,6 @@ void main() {
             'muộn',
             'miễn trừ',
             'check',
-            'thiếu lượt chấm',
             'chưa có lượt chấm ra',
             'lượt chấm nào',
             'theo tháng',
@@ -1429,6 +1428,13 @@ void main() {
           ]) {
             expect(lower, isNot(contains(word)), reason: 'day $day, $name: "$word"');
           }
+          // The board's "Thiếu lượt chấm", and not the legend's "Thiếu lượt chấm
+          // công" that has the word whole (3.2.3).
+          expect(
+            lower,
+            isNot(matches(RegExp('thiếu lượt chấm(?! công)'))),
+            reason: 'day $day, $name',
+          );
         }
       }
     });

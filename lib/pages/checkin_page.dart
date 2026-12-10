@@ -71,9 +71,22 @@ class _CheckinPageState extends State<CheckinPage> {
   /// it and the button is the padding that is meant to be there. A row left half
   /// visible at the bottom is ordinary scroll affordance -- the defect was never
   /// a clipped row, it was a clipped card.
-  static double _listHeightFor(double viewportHeight) {
-    final available = viewportHeight - AppSpace.xl * 2 - _cardFixedHeight;
+  static double _listHeightFor(double viewportHeight, {double extra = 0}) {
+    final available =
+        viewportHeight - AppSpace.xl * 2 - _cardFixedHeight - extra;
     return available < _listMinHeight ? _listMinHeight : available;
+  }
+
+  /// One more line of the rule under the status line: a person whose rule has shifts
+  /// gets a line for each shift where everybody else gets one for the start. Measured
+  /// with the rest of [_cardFixedHeight] and rounded up, for the same reason.
+  static const double _ruleLineHeight = 18;
+
+  /// What the card holds beyond [_cardFixedHeight] for the person's rule.
+  double get _ruleExtra {
+    final shifts = _day?.shifts;
+    if (shifts == null || shifts.length < 2) return 0;
+    return _ruleLineHeight * (shifts.length - 1);
   }
 
   /// Digits only -- Outfit carries no Vietnamese diacritics. The spaced
@@ -249,7 +262,13 @@ class _CheckinPageState extends State<CheckinPage> {
                       AppSpace.xl,
                     ),
                     child: _capped(
-                      _card(isTablet, _listHeightFor(constraints.maxHeight)),
+                      _card(
+                        isTablet,
+                        _listHeightFor(
+                          constraints.maxHeight,
+                          extra: _ruleExtra,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -477,7 +496,29 @@ class _CheckinPageState extends State<CheckinPage> {
   /// while the day is open it may be lunch or the early-afternoon check, and the
   /// departure is only known once the day closes. The web page and the Lịch sử
   /// tab call nothing a departure before then either.
+  ///
+  /// A person whose rule has shifts checks in at the start of each, so the arrival is
+  /// one per shift, "Vào ca sáng" and "Vào ca chiều": the check the server took as the
+  /// start of that shift so far (`shifts` of `GET /checks`), and nothing judged.
+  /// "Gần nhất" stays the latest check, which is how the person sees that a check
+  /// they have just made (going out for lunch, leaving) was recorded.
   Widget _dayEnds(bool isTablet) {
+    final shifts = _day?.shifts;
+    if (shifts != null && shifts.length >= 2) {
+      return Row(
+        children: [
+          for (var i = 0; i < shifts.length; i++)
+            Expanded(
+              child: _dayEnd(
+                shifts[i].arrival,
+                'Vào ${shiftName(i)}',
+                isTablet,
+              ),
+            ),
+          Expanded(child: _dayEnd(_day?.lastCheck, 'Gần nhất', isTablet)),
+        ],
+      );
+    }
     return Row(
       children: [
         Expanded(child: _dayEnd(_day?.firstCheck, 'Vào', isTablet)),
@@ -514,6 +555,19 @@ class _CheckinPageState extends State<CheckinPage> {
     if (day == null) return const SizedBox.shrink();
 
     final expected = day.expectedStart;
+    // A rule with shifts is said shift by shift, a line each ("Ca sáng 08:30 -
+    // 12:00"), as the web page lists a person's hours: two lines and not one joined
+    // by a dot (3.2.4).
+    final shifts = day.shifts;
+    final ruleLines = shifts != null && shifts.length >= 2
+        ? [
+            for (var i = 0; i < shifts.length; i++)
+              '${shiftLabel(i)} ${shifts[i].span.text}',
+          ]
+        : [
+            if (expected != null)
+              'Giờ vào theo quy định: ${expected.format()}',
+          ];
 
     return Column(
       children: [
@@ -542,19 +596,18 @@ class _CheckinPageState extends State<CheckinPage> {
               ),
           ],
         ),
-        if (expected != null) ...[
+        if (ruleLines.isNotEmpty) ...[
           const SizedBox(height: AppSpace.xs),
-          Text(
-            'Giờ vào theo quy định: ${expected.format()}',
-            style: AppText.scaled(AppText.meta, isTablet),
-          ),
+          for (final line in ruleLines)
+            Text(line, style: AppText.scaled(AppText.meta, isTablet)),
         ],
       ],
     );
   }
 
-  /// The day's checks, earliest first. Replaces v1's shift list: there are no
-  /// shifts in v2, only the checks themselves.
+  /// The day's checks, earliest first. Replaces v1's list of alternating "Ca 1 /
+  /// Ca 2" rows: a check has no direction, and with a rule of shifts the server says
+  /// which check started which shift (see the item builder).
   Widget _checkList(double maxHeight) {
     final checks = _day?.checks ?? const <TimeCheck>[];
 
@@ -584,7 +637,18 @@ class _CheckinPageState extends State<CheckinPage> {
             // row, so it is labelled from its position in server order. Only the
             // arrival carries a label: the latest check is not the departure
             // while the day is open (see [_dayEnds]), so it has none.
-            final isFirst = index == 0;
+            //
+            // With shifts the server says which check started each shift, and
+            // each of those carries its shift's words; a check in between (going
+            // out for lunch) has none.
+            final day = _day;
+            final String? arrival;
+            if (day != null && day.hasShifts) {
+              final shift = day.shiftStartedBy(check);
+              arrival = shift == null ? null : 'Vào ${shiftName(shift)}';
+            } else {
+              arrival = index == 0 ? 'Vào' : null;
+            }
 
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: AppSpace.xs),
@@ -610,12 +674,8 @@ class _CheckinPageState extends State<CheckinPage> {
                       child: SourceChip(check.source),
                     ),
                   ),
-                  if (isFirst)
-                    const AzChip(
-                      label: 'Vào',
-                      tone: AzTone.success,
-                      dense: true,
-                    ),
+                  if (arrival != null)
+                    AzChip(label: arrival, tone: AzTone.success, dense: true),
                 ],
               ),
             );

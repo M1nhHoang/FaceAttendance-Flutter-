@@ -1,6 +1,7 @@
 import '../api_client.dart';
 import '../local_time.dart';
 import '../models/policy.dart';
+import '../models/shift.dart';
 
 /// `/groups` and `/policies` -- the attendance rules.
 ///
@@ -75,11 +76,20 @@ class PolicyEndpoints {
   ///
   /// [effectiveFrom] must be later than the current policy's start date -- a 409
   /// says to pick a later one.
+  ///
+  /// A version with [shifts] (a morning and an afternoon, since 2026-12-09) sends
+  /// them with [shiftLeadMinutes] and [halfDayMinutes], the per-shift threshold, and
+  /// not [startTime] and [endTime]: the server makes the day's start and end out of
+  /// the shifts. A field left null is inherited from the version in force. A version
+  /// without shifts sends the day's start and end, as before.
   Future<WorkPolicy> createPolicy({
     int? groupId,
     DateTime? effectiveFrom,
-    required ClockTime startTime,
-    required ClockTime endTime,
+    ClockTime? startTime,
+    ClockTime? endTime,
+    List<ShiftSpan>? shifts,
+    int? shiftLeadMinutes,
+    int? halfDayMinutes,
     List<int> workingDays = const [1, 2, 3, 4, 5],
     int lateGraceMinutes = 15,
     int earlyGraceMinutes = 15,
@@ -96,8 +106,14 @@ class PolicyEndpoints {
         'group_id': groupId ?? 'default',
         if (effectiveFrom != null)
           'effective_from': LocalTime.formatDate(effectiveFrom),
-        'start_time': startTime.format(),
-        'end_time': endTime.format(),
+        if (shifts != null)
+          'shifts': [for (final shift in shifts) shift.toJson()]
+        else ...{
+          'start_time': ?startTime?.format(),
+          'end_time': ?endTime?.format(),
+        },
+        'shift_lead_minutes': ?shiftLeadMinutes,
+        'half_day_minutes': ?halfDayMinutes,
         'working_days': workingDays,
         'late_grace_minutes': lateGraceMinutes,
         'early_grace_minutes': earlyGraceMinutes,

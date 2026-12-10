@@ -182,7 +182,7 @@ void main() {
         'Đi trễ',
         'Về sớm',
         'Vắng',
-        'Thiếu giờ ra',
+        'Thiếu lượt chấm công',
       ]);
     });
 

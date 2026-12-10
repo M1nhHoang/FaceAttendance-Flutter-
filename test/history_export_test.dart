@@ -777,13 +777,13 @@ void main() {
       await _waitOutTheBar(tester);
     });
 
-    testWidgets('mail the days of "Thiếu giờ ra" with a kind of their own, and not the '
+    testWidgets('mail the days of "Thiếu lượt chấm công" with a kind of their own, and not the '
         '"missing" that has the absences too', (tester) async {
       await _signInAs('hr', email: 'ns@congty.vn');
       final server = _FakeServer();
       await _pump(tester, server);
       await _tap(tester, find.widgetWithText(InkWell, 'Vi phạm'));
-      await _tap(tester, find.widgetWithText(AzFilterChip, 'Thiếu giờ ra'));
+      await _tap(tester, find.widgetWithText(AzFilterChip, 'Thiếu lượt chấm công'));
 
       await _openExport(tester);
       expect(_chosen(tester, 'Vi phạm tháng 11/2026'), isTrue);

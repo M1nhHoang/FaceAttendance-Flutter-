@@ -1231,13 +1231,15 @@ void main() {
         'muộn',
         'miễn trừ',
         'chưa có lượt chấm ra',
-        'thiếu lượt chấm',
         '—',
         '–',
         'check',
       ]) {
         expect(lower, isNot(contains(word)), reason: word);
       }
+      // The board's "Thiếu lượt chấm", and not the chip's "Thiếu lượt chấm công",
+      // which has the word whole (3.2.3).
+      expect(lower, isNot(matches(RegExp('thiếu lượt chấm(?! công)'))));
     });
 
     testWidgets('shows a day\'s checks in a sheet when the day is tapped', (
@@ -1275,7 +1277,7 @@ void main() {
           'Đi trễ|null',
           'Về sớm|null',
           'Vắng|null',
-          'Thiếu giờ ra|null',
+          'Thiếu lượt chấm công|null',
         ],
       );
     });
@@ -1319,7 +1321,7 @@ void main() {
       expect(find.text('3 vi phạm'), findsNothing);
 
       // Dương and Diệu each have a day with one check: amber, a count of those days.
-      await _tapChip(tester, 'Thiếu giờ ra');
+      await _tapChip(tester, 'Thiếu lượt chấm công');
       expect(find.text('1 ngày thiếu giờ ra'), findsNWidgets(2));
       expect(find.text('3 vi phạm'), findsNothing);
       expect(find.text('2 vắng · 1 thiếu'), findsNothing);
@@ -3455,7 +3457,7 @@ void main() {
       tester,
     ) async {
       await _pump(tester, twelveMissing(), window: _narrowPhone, textScale: 1.3);
-      await _tapChip(tester, 'Thiếu giờ ra');
+      await _tapChip(tester, 'Thiếu lượt chấm công');
 
       expect(find.text('12 ngày thiếu giờ ra'), findsOneWidget);
       _expectNothingCut(tester, find.byType(AzCard));
@@ -3501,7 +3503,7 @@ void main() {
       await _pump(tester, _FakeServer(), window: _narrowPhone, textScale: 1.3);
 
       _expectNothingCut(tester, find.byType(AzMonthBar));
-      for (final label in ['Tất cả', 'Đi trễ', 'Về sớm', 'Vắng', 'Thiếu giờ ra']) {
+      for (final label in ['Tất cả', 'Đi trễ', 'Về sớm', 'Vắng', 'Thiếu lượt chấm công']) {
         _expectNothingCut(tester, _chip(label));
       }
     });
@@ -3885,7 +3887,7 @@ void main() {
         await _tap(tester, find.text(name));
       }
       clean(tester, 'the list');
-      for (final filter in ['Đi trễ', 'Về sớm', 'Vắng', 'Thiếu giờ ra', 'Tất cả']) {
+      for (final filter in ['Đi trễ', 'Về sớm', 'Vắng', 'Thiếu lượt chấm công', 'Tất cả']) {
         await _tapChip(tester, filter);
         clean(tester, 'the chip $filter');
       }
@@ -4010,9 +4012,15 @@ void main() {
       'lib/pages/history/check_photo_viewer.dart',
     ]) {
       final source = File(file).readAsStringSync();
-      for (final word in ['Miễn trừ', 'miễn trừ', 'Muộn', '--:--', 'Thiếu lượt chấm']) {
+      for (final word in ['Miễn trừ', 'miễn trừ', 'Muộn', '--:--']) {
         expect(source, isNot(contains(word)), reason: '$file: $word');
       }
+      // The board's "Thiếu lượt chấm", and not "Thiếu lượt chấm công" (3.2.3).
+      expect(
+        source,
+        isNot(matches(RegExp('Thiếu lượt chấm(?! công)'))),
+        reason: file,
+      );
     }
   });
 }

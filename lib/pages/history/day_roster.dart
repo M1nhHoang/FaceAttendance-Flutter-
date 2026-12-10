@@ -45,8 +45,24 @@ class PersonDay {
   }
 
   /// The time of arrival, "07:38", or null for a person who has not arrived or was
-  /// absent.
-  String? get arrivalText => facts.arrival?.hm;
+  /// absent. On a day of shifts the morning's line ([shiftLine]).
+  String? get arrivalText =>
+      facts.hasShifts ? shiftLine(0)?.text : facts.arrival?.hm;
+
+  /// What the column of a shift says on a day of shifts: its arrival, "Vắng", "?" or
+  /// "-", as the web page's tile and the day's workbook print it. Null for any other
+  /// day, and for a shift a day that is not over has nothing for yet (the afternoon
+  /// of somebody still in the morning): the tile leaves those out, and the list
+  /// leaves the cell empty, as it leaves an open day's departure (3.2.2).
+  ShiftLine? shiftLine(int index) {
+    if (!facts.hasShifts || index >= facts.shiftFacts.length) return null;
+    final lines = facts.shiftLines;
+    if (!facts.isFinal &&
+        lines.skip(index).every((line) => line.kind == ShiftLineKind.none)) {
+      return null;
+    }
+    return lines[index];
+  }
 
   /// The time of departure, "17:30"; "?" for a day that is over and has none; null
   /// while the day is open, when nothing is a departure yet, and for a person who has
@@ -89,7 +105,12 @@ enum DayFilter {
   openDeparture('Chưa có giờ ra'),
   late('Đi trễ'),
   early('Về sớm'),
-  missing('Thiếu giờ ra'),
+
+  /// A departure never recorded, or a shift worked without its arrival check: the
+  /// web page's dashed amber tile, "Thiếu lượt chấm công" in its legend.
+  missing('Thiếu lượt chấm công'),
+
+  /// Nobody came, or a shift of the day was not worked: the web page's red tile.
   absent('Vắng'),
 
   /// A phone check made outside the group's office. The user's own label.
@@ -115,10 +136,15 @@ enum DayFilter {
       DayFilter.openDeparture => facts.departureState == DepartureState.open,
       DayFilter.late => facts.flaggedLate,
       DayFilter.early => facts.flaggedEarly,
-      DayFilter.missing => facts.flaggedMissing,
+      DayFilter.missing =>
+        facts.flaggedMissing ||
+            (facts.isFinal && !facts.isExcused && facts.uncheckedShifts > 0),
       // A person on leave is not absent: "Nghỉ phép" says so, and the count of
       // the absent is of the people the day is held against.
-      DayFilter.absent => facts.isFinal && facts.isAbsent && !facts.isExcused,
+      DayFilter.absent =>
+        facts.isFinal &&
+            !facts.isExcused &&
+            (facts.isAbsent || facts.absentShifts > 0),
       DayFilter.outside => facts.isOutside,
       DayFilter.locationOff => facts.isLocationOff,
       DayFilter.leave => facts.isExcused,
@@ -214,6 +240,12 @@ class DayRoster {
   final bool dayOff;
 
   bool get isToday => date == today;
+
+  /// Somebody's day was read against shifts, so the list has a column for the
+  /// afternoon's arrival, as the day's workbook has "Vào ca chiều" (`columns_for` in
+  /// `services/day_sheet.py`). Decided over everybody the day lists, so that a chip
+  /// or a search does not make the column come and go.
+  bool get withShifts => people.any((person) => person.facts.hasShifts);
 
   /// Every chip that has somebody under it, with how many, "Tất cả" first and always.
   /// The counts are the day's, and a search does not change them.

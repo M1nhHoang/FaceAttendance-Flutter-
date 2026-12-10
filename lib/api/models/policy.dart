@@ -1,6 +1,7 @@
 import '../local_time.dart';
 import 'enums.dart';
 import 'json_read.dart';
+import 'shift.dart';
 
 /// A work group. Everyone ungrouped is governed by the default group's policy.
 class WorkGroup {
@@ -46,8 +47,22 @@ class WorkPolicy {
   /// Null means still in force. A dated value means this policy was superseded.
   final DateTime? effectiveTo;
 
+  /// The day's start and end. With [shifts] they are the morning's start and the
+  /// afternoon's end, kept so by the server.
   final ClockTime startTime;
   final ClockTime endTime;
+
+  /// The day as shifts, a morning and an afternoon, or null for a version that
+  /// credits the span of the day (every version written before 2026-12-09).
+  final List<ShiftSpan>? shifts;
+
+  /// How long before a shift starts a check already counts as arriving for it:
+  /// the page's "Được chấm công vào ca trước".
+  final int shiftLeadMinutes;
+
+  /// "Mốc tính 0.5 công". With [shifts], per shift: a shift worked this long earns
+  /// 0.5. Without, a day worked this long earns at least 0.5.
+  final int halfDayMinutes;
 
   final int lateGraceMinutes;
   final int earlyGraceMinutes;
@@ -89,7 +104,14 @@ class WorkPolicy {
     required this.workingDayNames,
     required this.notificationChannel,
     this.effectiveTo,
+    this.shifts,
+    this.shiftLeadMinutes = defaultShiftLeadMinutes,
+    this.halfDayMinutes = 0,
   });
+
+  /// The server's own default for [shiftLeadMinutes]
+  /// (`shift_rules.DEFAULT_LEAD_MINUTES`), for an answer that does not say.
+  static const int defaultShiftLeadMinutes = 30;
 
   factory WorkPolicy.fromJson(Map<String, dynamic> json) => WorkPolicy(
     id: asInt(json['id']),
@@ -98,6 +120,13 @@ class WorkPolicy {
     effectiveTo: LocalTime.parse(json['effective_to']),
     startTime: ClockTime.tryParse(json['start_time']) ?? const ClockTime(8, 0),
     endTime: ClockTime.tryParse(json['end_time']) ?? const ClockTime(17, 0),
+    // None of the three on a server from before shifts: a version without them.
+    shifts: ShiftSpan.listFrom(json['shifts']),
+    shiftLeadMinutes: asInt(
+      json['shift_lead_minutes'],
+      fallback: defaultShiftLeadMinutes,
+    ),
+    halfDayMinutes: asInt(json['half_day_minutes']),
     lateGraceMinutes: asInt(json['late_grace_minutes']),
     earlyGraceMinutes: asInt(json['early_grace_minutes']),
     lateQuotaPerMonth: asInt(json['late_quota_per_month']),
@@ -130,16 +159,34 @@ class WorkPolicy {
         .join(', ');
   }
 
+  /// The day's hours on one line: "08:30 - 12:00, 13:00 - 17:00" for a version with
+  /// shifts, "08:00 - 17:30" for one without (the web page's `hoursOf`).
+  String get hoursText {
+    final spans = shifts;
+    return spans == null
+        ? '${startTime.format()} - ${endTime.format()}'
+        : shiftsText(spans);
+  }
+
   /// The body `POST /policies` expects. Sending a policy back is how it is
   /// changed: there is no PATCH, because an edit would rewrite closed history.
+  ///
+  /// A version with shifts sends them, and not the day's start and end: those are
+  /// the server's to work out from the shifts.
   Map<String, dynamic> toCreateBody({
     required DateTime effectiveFrom,
     int? groupId,
   }) => {
     'group_id': groupId ?? this.groupId,
     'effective_from': LocalTime.formatDate(effectiveFrom),
-    'start_time': startTime.format(),
-    'end_time': endTime.format(),
+    if (shifts case final spans?) ...{
+      'shifts': [for (final span in spans) span.toJson()],
+      'shift_lead_minutes': shiftLeadMinutes,
+      'half_day_minutes': halfDayMinutes,
+    } else ...{
+      'start_time': startTime.format(),
+      'end_time': endTime.format(),
+    },
     'late_grace_minutes': lateGraceMinutes,
     'early_grace_minutes': earlyGraceMinutes,
     'late_quota_per_month': lateQuotaPerMonth,
@@ -159,6 +206,9 @@ class WorkPolicy {
     int? minWorkedMinutes,
     int? dayBoundaryHour,
     List<int>? workingDays,
+    List<ShiftSpan>? shifts,
+    int? shiftLeadMinutes,
+    int? halfDayMinutes,
   }) => WorkPolicy(
     id: id,
     groupId: groupId,
@@ -166,6 +216,9 @@ class WorkPolicy {
     effectiveTo: effectiveTo,
     startTime: startTime ?? this.startTime,
     endTime: endTime ?? this.endTime,
+    shifts: shifts ?? this.shifts,
+    shiftLeadMinutes: shiftLeadMinutes ?? this.shiftLeadMinutes,
+    halfDayMinutes: halfDayMinutes ?? this.halfDayMinutes,
     lateGraceMinutes: lateGraceMinutes ?? this.lateGraceMinutes,
     earlyGraceMinutes: earlyGraceMinutes ?? this.earlyGraceMinutes,
     lateQuotaPerMonth: lateQuotaPerMonth ?? this.lateQuotaPerMonth,

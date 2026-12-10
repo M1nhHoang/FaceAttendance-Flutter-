@@ -47,8 +47,10 @@
 /// * **Push notifications.** The `notifications` and `push_tokens` tables exist
 ///   and `/login` stores the FCM token, but nothing on the server produces or
 ///   dispatches a message yet, so no reminder or violation notice is delivered.
-/// * **Per-shift "Ca 1 / Ca 2"**. v2 records only the two day endpoints, so
-///   per-shift rows and their minutes have no source.
+/// * **v1's per-shift rows "Ca 1 / Ca 2"**, made of alternating checks. Shifts came
+///   back on 2026-12-09 in another form: a policy may list a morning and an
+///   afternoon shift, and the server reads each check's role from its time and
+///   judges each shift ([ShiftFact]). A check still has no direction.
 /// * **`/config`, `/attendance_config`, `/rules`.** Replaced by `/groups` and
 ///   `/policies`, which are dated rather than global.
 library;
@@ -79,6 +81,7 @@ export 'models/employee.dart';
 export 'models/enums.dart';
 export 'models/paged.dart';
 export 'models/policy.dart';
+export 'models/shift.dart';
 export 'models/timesheet.dart';
 export 'session.dart';
 export 'station_config.dart';

@@ -1,6 +1,7 @@
 import '../local_time.dart';
 import 'enums.dart';
 import 'json_read.dart';
+import 'shift.dart';
 import 'timesheet.dart';
 
 /// What `GET /reports/monthly` says about one person on one day: the cell of the
@@ -40,35 +41,45 @@ class SheetCell {
     this.outside = false,
     this.locationOff = false,
     this.locationNote = '',
+    this.shifts,
+    this.absentShifts = 0,
+    this.uncheckedShifts = 0,
   });
 
-  factory SheetCell.fromJson(Map<String, dynamic> json) => SheetCell(
-    date: LocalTime.parse(json['date']) ?? DateTime(0),
-    dayOff: asBool(json['day_off']),
-    isToday: asBool(json['is_today']),
-    credit: asString(json['text']),
-    // Null is the information: no row for the day, nothing is known.
-    status: json['status'] == null ? null : DayStatus.parse(json['status']),
-    firstCheck: asStringOrNull(json['first_check']),
-    lastCheck: asStringOrNull(json['last_check']),
-    firstCheckNextDay: asBool(json['first_check_next_day']),
-    lastCheckNextDay: asBool(json['last_check_next_day']),
-    checkCount: asInt(json['check_count']),
-    workedMinutes: asIntOrNull(json['worked_minutes']),
-    lateMinutes: asInt(json['late_minutes']),
-    earlyMinutes: asInt(json['early_minutes']),
-    latePenalty: Penalty.parse(json['late_penalty']),
-    earlyPenalty: Penalty.parse(json['early_penalty']),
-    attendancePenalty: Penalty.parse(json['attendance_penalty']),
-    isFinal: asBool(json['is_final']),
-    excused: asBool(json['excused']),
-    excuseReason: asStringOrNull(json['excuse_reason']),
-    policyId: asIntOrNull(json['policy_id']),
-    // Which checks, or null: only whether there are any is kept ([SheetDay]).
-    outside: json['outside'] != null,
-    locationOff: json['location_off'] != null,
-    locationNote: asString(json['location_note']),
-  );
+  factory SheetCell.fromJson(Map<String, dynamic> json) {
+    final date = LocalTime.parse(json['date']) ?? DateTime(0);
+    return SheetCell(
+      date: date,
+      dayOff: asBool(json['day_off']),
+      isToday: asBool(json['is_today']),
+      credit: asString(json['text']),
+      // Null is the information: no row for the day, nothing is known.
+      status: json['status'] == null ? null : DayStatus.parse(json['status']),
+      firstCheck: asStringOrNull(json['first_check']),
+      lastCheck: asStringOrNull(json['last_check']),
+      firstCheckNextDay: asBool(json['first_check_next_day']),
+      lastCheckNextDay: asBool(json['last_check_next_day']),
+      checkCount: asInt(json['check_count']),
+      workedMinutes: asIntOrNull(json['worked_minutes']),
+      lateMinutes: asInt(json['late_minutes']),
+      earlyMinutes: asInt(json['early_minutes']),
+      latePenalty: Penalty.parse(json['late_penalty']),
+      earlyPenalty: Penalty.parse(json['early_penalty']),
+      attendancePenalty: Penalty.parse(json['attendance_penalty']),
+      isFinal: asBool(json['is_final']),
+      excused: asBool(json['excused']),
+      excuseReason: asStringOrNull(json['excuse_reason']),
+      policyId: asIntOrNull(json['policy_id']),
+      // Which checks, or null: only whether there are any is kept ([SheetDay]).
+      outside: json['outside'] != null,
+      locationOff: json['location_off'] != null,
+      locationNote: asString(json['location_note']),
+      // A day read against shifts; none of the three on a server from before them.
+      shifts: ShiftFact.listFrom(json['shifts'], date),
+      absentShifts: asInt(json['absent_shifts']),
+      uncheckedShifts: asInt(json['unchecked_shifts']),
+    );
+  }
 
   /// The calendar day.
   final DateTime date;
@@ -118,6 +129,13 @@ class SheetCell {
   /// The server's sentence about those checks; empty when neither.
   final String locationNote;
 
+  /// Each shift of a day read against shifts, or null (see [TimesheetDay.shifts]).
+  final List<ShiftFact>? shifts;
+
+  /// Shifts of the day not worked, and worked without their arrival check.
+  final int absentShifts;
+  final int uncheckedShifts;
+
   bool get hasRow => status != null;
 
   /// What [SheetDay] keeps of the cell: the credit, the day-off flag and the
@@ -156,6 +174,9 @@ class SheetCell {
       isFinal: isFinal,
       excusedBy: excused ? 0 : null,
       excuseReason: excuseReason,
+      shifts: shifts,
+      absentShifts: absentShifts,
+      uncheckedShifts: uncheckedShifts,
     );
   }
 
@@ -214,27 +235,51 @@ class SheetPerson {
   }
 }
 
-/// The hours a policy asks for: "08:00" to "17:30".
+/// The hours a policy asks for: "08:00" to "17:30", or its shifts.
 class PolicyHours {
-  const PolicyHours({required this.start, required this.end});
+  const PolicyHours({required this.start, required this.end, this.shifts});
 
   factory PolicyHours.fromJson(Map<String, dynamic> json) => PolicyHours(
     start: asString(json['start_time']),
     end: asString(json['end_time']),
+    shifts: ShiftSpan.listFrom(json['shifts']),
   );
 
+  /// The day's start and end. With shifts they are the first shift's start and the
+  /// last one's end, so a reader of the day's span still reads the day.
   final String start;
   final String end;
 
-  /// "08:00 - 17:30", with the plain hyphen the boards' en dash became (3.2.2).
-  String get text => '$start - $end';
+  /// The policy's shifts, or null for one that credits the span of the day.
+  final List<ShiftSpan>? shifts;
+
+  /// "08:00 - 17:30", with the plain hyphen the boards' en dash became (3.2.2), or
+  /// "08:30 - 12:00, 13:00 - 17:00" for a policy with shifts (the web page's
+  /// `hoursOf`).
+  String get text {
+    final spans = shifts;
+    return spans == null ? '$start - $end' : shiftsText(spans);
+  }
 
   @override
   bool operator ==(Object other) =>
-      other is PolicyHours && other.start == start && other.end == end;
+      other is PolicyHours &&
+      other.start == start &&
+      other.end == end &&
+      _sameShifts(other.shifts, shifts);
 
   @override
-  int get hashCode => Object.hash(start, end);
+  int get hashCode =>
+      Object.hash(start, end, shifts == null ? null : Object.hashAll(shifts!));
+
+  static bool _sameShifts(List<ShiftSpan>? a, List<ShiftSpan>? b) {
+    if (a == null || b == null) return a == b;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 }
 
 /// `GET /reports/monthly` for the whole company: the grid the admin page draws, one

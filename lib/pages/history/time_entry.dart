@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import '../../api/api.dart';
 import 'day_facts.dart';
 
 /// What typing a time and a reason for a check involves, apart from the screen that asks
@@ -148,5 +149,172 @@ String? reasonProblem(String text, {required bool required}) {
 
 /// The latest check a day has, as the row says it: the last, or the first for a day
 /// with one check. Null for a day with none.
-DateTime? latestCheckOf(DayFacts facts) =>
-    facts.row?.lastCheck ?? facts.row?.firstCheck;
+///
+/// A day of shifts can have two checks or more and no departure: somebody who came
+/// back from lunch and never checked out. The server reads the last check then as the
+/// return, the arrival of the afternoon (`shift_rules.judge`), so the latest check is
+/// the latest of the shifts' arrivals.
+DateTime? latestCheckOf(DayFacts facts) {
+  final row = facts.row;
+  if (row == null) return null;
+  final last = row.lastCheck;
+  if (last != null) return last;
+  var latest = row.firstCheck;
+  for (final fact in facts.shiftFacts) {
+    final arrival = fact.arrival;
+    if (arrival != null && (latest == null || arrival.isAfter(latest))) {
+      latest = arrival;
+    }
+  }
+  return latest;
+}
+
+// ------------------------------------------------------------- a day of shifts
+//
+// On a day read against shifts the server does not take a check for what the button
+// that filed it said: it reads the role of every check from its time
+// (`services/shift_rules.py`). A shift's arrival is the first check inside its window,
+// which for the morning is everything before the morning ends and for the afternoon
+// opens `shift_lead_minutes` before it starts (never before the morning ends) and closes
+// when it ends. The last check of the day is the departure, except when it is the only
+// check in the afternoon's window: from the afternoon's start until its middle it is the
+// return of somebody who then forgot to check out, and the departure is unknown.
+//
+// A manual check cannot be taken back, so a time that the server would read as
+// something other than what the form is for is refused before it is sent, as decision
+// D111 does for a day with one check. These say why, in the form's own words.
+
+/// The window in which a check of the day [facts] starts the shift at [index]: from
+/// [leadMinutes] before the shift starts, never before the shift ahead of it ends
+/// (null for the first, whose window has no start), until the shift ends.
+({DateTime? opens, DateTime closes}) shiftWindow(
+  DayFacts facts,
+  int index,
+  int leadMinutes,
+) {
+  final shifts = facts.shiftFacts;
+  final day = facts.date;
+  final closes = shifts[index].span.end.on(day);
+  if (index == 0) return (opens: null, closes: closes);
+  var opens = shifts[index].span.start
+      .on(day)
+      .subtract(Duration(minutes: leadMinutes < 0 ? 0 : leadMinutes));
+  final previousEnd = shifts[index - 1].span.end.on(day);
+  if (opens.isBefore(previousEnd)) opens = previousEnd;
+  return (opens: opens, closes: closes);
+}
+
+/// The last minute of the shift at [index] at which a check nothing follows is still
+/// its arrival: its middle, rounded down (a check is read as the arrival while it is
+/// no farther from the start than from the end).
+DateTime shiftMiddle(DayFacts facts, int index) {
+  final span = facts.shiftFacts[index].span;
+  return span.start.on(facts.date).add(Duration(minutes: span.minutes ~/ 2));
+}
+
+/// The check already in the window of the shift at [index]: its arrival, or on a
+/// closed day the departure when it fell inside the window (the server then took it
+/// for the departure, the shift having no arrival of its own). Null when the window
+/// holds none.
+DateTime? checkInShiftWindow(DayFacts facts, int index, int leadMinutes) {
+  final arrival = facts.shiftFacts[index].arrival;
+  if (arrival != null) return arrival;
+  if (!facts.isFinal) return null;
+  final departure = facts.row?.lastCheck;
+  if (departure == null) return null;
+  final window = shiftWindow(facts, index, leadMinutes);
+  final opens = window.opens;
+  final inside =
+      (opens == null || !departure.isBefore(opens)) &&
+      departure.isBefore(window.closes);
+  return inside ? departure : null;
+}
+
+/// Why [moment] cannot be filed as the arrival of the shift at [index] (1 for the
+/// afternoon: "Sửa giờ vào ca chiều"), or null when it can. [now] is the phone's
+/// clock and [leadMinutes] the policy's "Được chấm công vào ca trước".
+///
+/// It must fall inside the shift's window and before any check already there (the
+/// first check of the window is the arrival). On a closed day, a check after every
+/// other one is read the server's way: only from the shift's start until its middle
+/// is it the arrival, and anything else would be the departure.
+String? shiftArrivalProblem({
+  required DateTime moment,
+  required DateTime now,
+  required DayFacts facts,
+  required int index,
+  required int leadMinutes,
+}) {
+  if (moment.isAfter(now)) return 'Giờ này chưa tới.';
+  final shifts = facts.shiftFacts;
+  if (index <= 0 || index >= shifts.length) return null;
+  final name = shiftName(index);
+  final window = shiftWindow(facts, index, leadMinutes);
+  final opens = window.opens!;
+  if (moment.isBefore(opens) || !moment.isBefore(window.closes)) {
+    return 'Giờ vào $name phải từ ${clockText(opens)} '
+        'đến trước ${clockText(window.closes)}.';
+  }
+  final there = checkInShiftWindow(facts, index, leadMinutes);
+  if (there != null && !moment.isBefore(there)) {
+    return 'Giờ vào $name phải trước ${clockText(there)}.';
+  }
+  final latest = latestCheckOf(facts);
+  if (facts.isFinal && (latest == null || moment.isAfter(latest))) {
+    final start = shifts[index].span.start.on(facts.date);
+    final middle = shiftMiddle(facts, index);
+    if (moment.isBefore(start) || moment.isAfter(middle)) {
+      return 'Giờ vào $name phải từ ${clockText(start)} '
+          'đến ${clockText(middle)}.';
+    }
+  }
+  return null;
+}
+
+/// Why [moment] cannot be filed as the arrival of a day of shifts ("Sửa giờ vào"), on
+/// top of [timeProblem]'s: the morning's arrival is a check before the morning ends.
+/// Null when it can, and for a day without shifts.
+String? morningArrivalProblem({
+  required DateTime moment,
+  required DayFacts facts,
+}) {
+  if (!facts.hasShifts) return null;
+  final ends = facts.shiftFacts.first.span.end.on(facts.date);
+  if (moment.isBefore(ends)) return null;
+  return 'Giờ vào phải trước ${clockText(ends)}.';
+}
+
+/// Why [moment], filed as the departure of a day of shifts ("Sửa giờ ra"), would not
+/// be read as one, on top of [timeProblem]'s; null when it would, and for a day without
+/// shifts or on a day off (where the last check is always the departure).
+///
+/// A departure is after every other check, so it is the last one. When it is also the
+/// first check in the window of a later shift, from that shift's start until its
+/// middle, the server reads it as the return from lunch of somebody who then forgot to
+/// check out: the shift's arrival, and no departure.
+String? shiftDepartureProblem({
+  required DateTime moment,
+  required DayFacts facts,
+  required int leadMinutes,
+}) {
+  if (!facts.hasShifts ||
+      facts.isDayOff ||
+      facts.row?.status == DayStatus.dayOff) {
+    return null;
+  }
+  final shifts = facts.shiftFacts;
+  for (var i = 1; i < shifts.length; i++) {
+    final window = shiftWindow(facts, i, leadMinutes);
+    if (moment.isBefore(window.opens!) || !moment.isBefore(window.closes)) {
+      continue;
+    }
+    if (checkInShiftWindow(facts, i, leadMinutes) != null) continue;
+    final start = shifts[i].span.start.on(facts.date);
+    final middle = shiftMiddle(facts, i);
+    if (!moment.isBefore(start) && !moment.isAfter(middle)) {
+      return 'Giờ ra phải trước ${clockText(start)} '
+          'hoặc sau ${clockText(middle)}.';
+    }
+  }
+  return null;
+}

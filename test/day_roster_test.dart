@@ -250,7 +250,7 @@ void main() {
         'Tất cả 5',
         'Đi trễ 1',
         'Về sớm 1',
-        'Thiếu giờ ra 1',
+        'Thiếu lượt chấm công 1',
         'Vắng 1',
         'Nghỉ phép 1',
       ]);
@@ -286,7 +286,7 @@ void main() {
         CompanyMonth.fromJson(companyJson(people: people)),
         DateTime(2026, 11, 23),
       );
-      expect(labels(roster), contains('Thiếu giờ ra 1'));
+      expect(labels(roster), contains('Thiếu lượt chấm công 1'));
     });
 
     test('the filter keeps the people it counts', () {
@@ -329,7 +329,7 @@ void main() {
         'Tất cả 5',
         'Đi trễ 1',
         'Về sớm 1',
-        'Thiếu giờ ra 1',
+        'Thiếu lượt chấm công 1',
         'Vắng 1',
         'Ngoài phạm vi văn phòng 1',
         'Tắt định vị 1',

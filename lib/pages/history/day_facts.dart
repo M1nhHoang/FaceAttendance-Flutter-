@@ -112,6 +112,59 @@ class TileLine {
   String toString() => 'TileLine($text${nextDay ? ' +1' : ''})';
 }
 
+/// What a shift's line says, by the web page's `shiftLine` (and the workbook's
+/// `shift_line`): its arrival, or why it has none.
+enum ShiftLineKind {
+  /// The shift was started by a check: its time.
+  arrival,
+
+  /// A shift of a working day that was not worked: "Vắng".
+  absent,
+
+  /// Worked without its own arrival check: "?".
+  unchecked,
+
+  /// Nothing to say yet: the day is still open, the shift comes after a departure
+  /// that was never recorded, or it is not owed on a day off. "-".
+  none,
+}
+
+/// One shift of a day as the tile, the list and the panel print it.
+@immutable
+class ShiftLine {
+  const ShiftLine(this.kind, this.text, {this.clock, this.strong = false});
+
+  final ShiftLineKind kind;
+
+  /// "08:24", "Vắng", "?" or "-".
+  final String text;
+
+  /// The arrival, for a line that is one.
+  final DayClock? clock;
+
+  /// The line broke a rule on a final working day that nobody excused: a late
+  /// arrival, a shift not worked, a shift worked without its arrival check. The web
+  /// page draws it bold; the app draws it in the colour of the rule.
+  final bool strong;
+
+  /// The arrival fell on the calendar day after the work date.
+  bool get nextDay => clock?.nextDay ?? false;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ShiftLine &&
+      other.kind == kind &&
+      other.text == text &&
+      other.clock == clock &&
+      other.strong == strong;
+
+  @override
+  int get hashCode => Object.hash(kind, text, clock, strong);
+
+  @override
+  String toString() => 'ShiftLine($kind, $text${strong ? ', strong' : ''})';
+}
+
 /// A calendar date with the time of day dropped, in the device's own zone.
 DateTime dateOnly(DateTime moment) =>
     DateTime(moment.year, moment.month, moment.day);
@@ -245,15 +298,84 @@ class DayFacts {
   /// the six the boards name. Today stays outlined in blue when it is a day off
   /// too: the outline says "this is today", and on a day off there is nothing
   /// more to say. A day with no row that is not today stays a bare number.
+  ///
+  /// A shift not worked is half an absence, so it takes the red of one; a shift
+  /// worked without its arrival check is a missing check, as a missing departure is,
+  /// and takes its dashed amber.
   DayKind? get kind {
     final r = row;
     if (r == null) return isToday ? DayKind.now : null;
     if (!r.isFinal) return isToday ? DayKind.now : DayKind.open;
     if (r.isExcused) return DayKind.leave;
-    if (r.status == DayStatus.absent) return DayKind.bad;
-    if (r.status == DayStatus.missingCheck) return DayKind.miss;
+    if (r.status == DayStatus.absent || r.absentShifts > 0) return DayKind.bad;
+    if (r.status == DayStatus.missingCheck || r.uncheckedShifts > 0) {
+      return DayKind.miss;
+    }
     if (r.lateMinutes > 0 || r.earlyMinutes > 0) return DayKind.warn;
     return DayKind.ok;
+  }
+
+  // ------------------------------------------------------------------- shifts
+
+  /// The day's shifts as the server read them, or none for a day judged without
+  /// shifts.
+  List<ShiftFact> get shiftFacts => row?.shifts ?? const [];
+
+  /// The day was read against shifts: the web page's `hasShifts`. A whole day's
+  /// absence has nothing to split, and stays one "Vắng".
+  bool get hasShifts => shiftFacts.isNotEmpty && !isAbsent;
+
+  /// Shifts of the day not worked, and worked without their arrival check, as the
+  /// server counted them.
+  int get absentShifts => row?.absentShifts ?? 0;
+  int get uncheckedShifts => row?.uncheckedShifts ?? 0;
+
+  /// The line of the shift at [index]: its arrival, "Vắng" for a shift of a working
+  /// day not worked, "?" for one worked without its arrival check, "-" for one with
+  /// nothing to say yet. The web page's `shiftLine`, word for word.
+  ShiftLine shiftLine(int index) {
+    final r = row;
+    final facts = shiftFacts;
+    if (r == null || index < 0 || index >= facts.length) {
+      return const ShiftLine(ShiftLineKind.none, '');
+    }
+    final fact = facts[index];
+    final dayOff = r.status == DayStatus.dayOff;
+    final counts = r.isFinal && !isExcused && !dayOff;
+    final arrival = fact.arrival;
+    if (arrival != null) {
+      final clock = DayClock.of(arrival, date);
+      return ShiftLine(
+        ShiftLineKind.arrival,
+        clock.hm,
+        clock: clock,
+        strong: counts && fact.lateMinutes > 0,
+      );
+    }
+    if (r.isFinal && !dayOff && fact.present == false) {
+      return ShiftLine(ShiftLineKind.absent, 'Vắng', strong: counts);
+    }
+    if (r.isFinal && fact.assumed) {
+      return ShiftLine(ShiftLineKind.unchecked, '?', strong: counts);
+    }
+    return const ShiftLine(ShiftLineKind.none, '-');
+  }
+
+  /// Every shift's line, in order.
+  List<ShiftLine> get shiftLines => [
+    for (var i = 0; i < shiftFacts.length; i++) shiftLine(i),
+  ];
+
+  /// The shift a check made at [moment] started, by its position in the day, or
+  /// null when it started none. Matched to the second, as the web page matches a
+  /// shift's `arrival_at` to the day's checks.
+  int? shiftStartedAt(DateTime moment) {
+    final facts = shiftFacts;
+    for (var i = 0; i < facts.length; i++) {
+      final arrival = facts[i].arrival;
+      if (arrival != null && sameSecond(arrival, moment)) return i;
+    }
+    return null;
   }
 
   /// The first check of the day, when there is one.
@@ -302,9 +424,15 @@ class DayFacts {
   ///
   /// The departure is "…" while the day is open, as the board draws today's tile,
   /// and "?" when the day is final and has none.
+  ///
+  /// A day of shifts has a line for each shift and then the departure, three lines
+  /// for a morning and an afternoon: the web page's `tileTimes`. While it is open it
+  /// shows the arrivals so far and no departure, as the page does: the latest check
+  /// may be lunch.
   List<TileLine> get tileLines {
     if (row == null) return const [];
     if (isAbsent) return const [TileLine('Vắng')];
+    if (hasShifts) return _shiftTileLines();
     final arrival = this.arrival;
     final state = departureState;
     if (arrival == null || state == null) return const [];
@@ -321,11 +449,40 @@ class DayFacts {
     ];
   }
 
+  List<TileLine> _shiftTileLines() {
+    final lines = shiftLines;
+    var shown = lines.length;
+    // A day that is not over drops the shifts it has nothing for yet at the end:
+    // the afternoon of a morning still at work is not "-", it has not come.
+    if (!isFinal) {
+      while (shown > 0 && lines[shown - 1].kind == ShiftLineKind.none) {
+        shown--;
+      }
+    }
+    return [
+      for (final line in lines.take(shown))
+        TileLine(line.text, nextDay: line.nextDay),
+      switch (departureState) {
+        DepartureState.known => TileLine(
+          departure!.hm,
+          nextDay: departure!.nextDay,
+        ),
+        DepartureState.unknown => const TileLine('?'),
+        // Open: the latest check may be lunch, so nothing is a departure yet.
+        _ => null,
+      },
+    ].nonNulls.toList();
+  }
+
   /// "Đi trễ 9 phút": red when the server judged the lateness a violation, amber
   /// when it only spent one of the month's allowances. Null when the day has no
   /// lateness to report: not judged yet, absent, on leave, or on time.
   ///
   /// A day on leave is not late, and "Nghỉ phép nửa buổi" says why.
+  ///
+  /// The day's whole lateness, which on a day of shifts is the sum of its shifts':
+  /// the words of a list of violations (`violation_chips` on the server). The day's
+  /// own panel says it shift by shift ([lateChips]).
   DayChip? get lateChip {
     final r = row;
     if (r == null || !r.isFinal || isAbsent || isExcused || r.lateMinutes <= 0) {
@@ -335,6 +492,54 @@ class DayFacts {
       'Đi trễ ${durationText(r.lateMinutes)}',
       r.latePenalty.isViolation ? DayChipTone.bad : DayChipTone.warn,
     );
+  }
+
+  /// The lateness as the day's panel says it: shift by shift on a day of shifts,
+  /// "Đi trễ ca sáng 10 phút" and "Đi trễ ca chiều 24 phút", every one in the colour
+  /// of the day's verdict (the grace and the month's allowance apply to the day's
+  /// total, the words say where it was). "Đi trễ 9 phút" on any other day. The web
+  /// page's `dayChips`.
+  List<DayChip> get lateChips {
+    final whole = lateChip;
+    if (whole == null) return const [];
+    final shifts = shiftFacts;
+    final late = [
+      for (var i = 0; i < shifts.length; i++)
+        if (shifts[i].lateMinutes > 0)
+          DayChip(
+            'Đi trễ ${shiftName(i)} ${durationText(shifts[i].lateMinutes)}',
+            whole.tone,
+          ),
+    ];
+    return late.isEmpty ? [whole] : late;
+  }
+
+  /// What each shift of the day broke, in order: "Vắng ca chiều" (red) for a shift
+  /// not worked, "Thiếu lượt ca chiều" (amber) for one worked without its arrival
+  /// check. Whatever the day was; [shiftChips] is what the day's panel shows of them.
+  List<DayChip> get shiftWords {
+    final shifts = shiftFacts;
+    return [
+      for (var i = 0; i < shifts.length; i++)
+        if (shifts[i].present == false)
+          DayChip('Vắng ${shiftName(i)}', DayChipTone.bad)
+        else if (shifts[i].assumed)
+          DayChip('Thiếu lượt ${shiftName(i)}', DayChipTone.warn),
+    ];
+  }
+
+  /// [shiftWords] on a final working day that nobody excused: on a day of leave the
+  /// leave says why, and nobody owes a shift on a day off.
+  List<DayChip> get shiftChips {
+    final r = row;
+    if (r == null ||
+        !r.isFinal ||
+        isAbsent ||
+        isExcused ||
+        r.status == DayStatus.dayOff) {
+      return const [];
+    }
+    return shiftWords;
   }
 
   /// "Về sớm 37 phút", on the same terms as [lateChip].
@@ -375,6 +580,11 @@ class DayFacts {
   /// "Chưa chốt". The boards draw no chip for an ordinary day or for today, and
   /// the tile colour already says as much (decision D21). Every other chip is the
   /// page's, "Nửa ngày công" included.
+  ///
+  /// A day of shifts says its lateness shift by shift ([lateChips]), and after the
+  /// early leave what each shift broke ([shiftChips]): "Vắng ca chiều", "Thiếu lượt
+  /// ca chiều". "Thiếu giờ ra" stays the word for a departure that was never
+  /// recorded, on a day of shifts too (a return from lunch with no check-out after it).
   List<DayChip> get chips {
     final r = row;
     if (r == null) {
@@ -393,10 +603,12 @@ class DayFacts {
     if (absent != null) {
       out.add(absent);
     } else if (r.isFinal) {
-      final late = lateChip;
-      if (late != null) out.add(late);
+      out.addAll(lateChips);
       final early = earlyChip;
       if (early != null) out.add(early);
+      // A shift of a working day not worked, or worked without the check that
+      // starts it. On a day of leave the leave says why.
+      out.addAll(shiftChips);
       // The server scored the day as half a day. The page says so after the
       // lateness and the early leave, and the credit is the server's to give.
       if (isHalfDay) {
@@ -452,9 +664,27 @@ class DayFacts {
     final arrival = this.arrival;
     if (arrival == null) return 'không có lượt chấm công';
 
-    final text = StringBuffer('vào ${arrival.text}');
-    if (flaggedLate) text.write(' (trễ)');
-    switch (departureState!) {
+    final StringBuffer text;
+    if (hasShifts) {
+      // "vào ca sáng 08:24, vào ca chiều 13:24 (trễ), ra 17:33".
+      final lines = shiftLines;
+      final said = [
+        for (var i = 0; i < lines.length; i++)
+          switch (lines[i].kind) {
+            ShiftLineKind.arrival =>
+              'vào ${shiftName(i)} ${lines[i].clock!.text}'
+                  '${lines[i].strong ? ' (trễ)' : ''}',
+            ShiftLineKind.absent => 'vắng ${shiftName(i)}',
+            ShiftLineKind.unchecked => 'thiếu lượt ${shiftName(i)}',
+            ShiftLineKind.none => null,
+          },
+      ].nonNulls;
+      text = StringBuffer(said.isEmpty ? 'chưa vào ca' : said.join(', '));
+    } else {
+      text = StringBuffer('vào ${arrival.text}');
+      if (flaggedLate) text.write(' (trễ)');
+    }
+    switch (departureState ?? DepartureState.open) {
       case DepartureState.open:
         text.write(
           isToday ? ', chưa chấm công ra' : ', ngày chưa chốt, chưa biết giờ ra',

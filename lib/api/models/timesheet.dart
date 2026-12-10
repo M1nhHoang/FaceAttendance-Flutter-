@@ -1,6 +1,7 @@
 import '../local_time.dart';
 import 'enums.dart';
 import 'json_read.dart';
+import 'shift.dart';
 
 /// One closed day and its verdict.
 ///
@@ -14,7 +15,11 @@ class TimesheetDay {
   final DateTime workDate;
   final DayStatus status;
 
-  /// Arrival and departure: the first and last check of the day.
+  /// The first check of the day, and the departure.
+  ///
+  /// [lastCheck] is the departure, so a day of shifts can have two checks or more
+  /// and none: somebody who came back from lunch and never checked out
+  /// (`missing_check`). While the day is open it is the latest check so far.
   final DateTime? firstCheck;
   final DateTime? lastCheck;
 
@@ -56,6 +61,19 @@ class TimesheetDay {
   final int? excusedBy;
   final String? excuseReason;
 
+  /// The day read against the shifts of its policy: one fact for each shift, in
+  /// order. Null for a day judged by a policy without shifts, and for a server that
+  /// predates them. On a day still open, the arrivals so far and nothing judged.
+  final List<ShiftFact>? shifts;
+
+  /// Shifts of a working day that were not worked at all ("Vắng ca chiều"). One is
+  /// half a day's absence, and makes the day a violation.
+  final int absentShifts;
+
+  /// Shifts worked without their own arrival check ("Thiếu lượt ca chiều"), a
+  /// violation of their own.
+  final int uncheckedShifts;
+
   const TimesheetDay({
     required this.employeeId,
     required this.workDate,
@@ -74,34 +92,47 @@ class TimesheetDay {
     this.lastSource,
     this.excusedBy,
     this.excuseReason,
+    this.shifts,
+    this.absentShifts = 0,
+    this.uncheckedShifts = 0,
   });
 
-  factory TimesheetDay.fromJson(Map<String, dynamic> json) => TimesheetDay(
-    employeeId: asInt(json['employee_id']),
-    workDate: LocalTime.parse(json['work_date']) ?? DateTime(0),
-    status: DayStatus.parse(json['status']),
-    firstCheck: LocalTime.parse(json['first_check']),
-    lastCheck: LocalTime.parse(json['last_check']),
-    checkCount: asInt(json['check_count']),
-    // Read with asIntOrNull, never `?? 0`: the null is the information.
-    workedMinutes: asIntOrNull(json['worked_minutes']),
-    lateMinutes: asInt(json['late_minutes']),
-    earlyMinutes: asInt(json['early_minutes']),
-    latePenalty: Penalty.parse(json['late_penalty']),
-    earlyPenalty: Penalty.parse(json['early_penalty']),
-    attendancePenalty: Penalty.parse(json['attendance_penalty']),
-    firstSource: json['first_source'] == null
-        ? null
-        : CheckSource.parse(json['first_source']),
-    lastSource: json['last_source'] == null
-        ? null
-        : CheckSource.parse(json['last_source']),
-    isFinal: asBool(json['is_final']),
-    excusedBy: asIntOrNull(json['excused_by']),
-    excuseReason: asStringOrNull(json['excuse_reason']),
-  );
+  factory TimesheetDay.fromJson(Map<String, dynamic> json) {
+    final workDate = LocalTime.parse(json['work_date']) ?? DateTime(0);
+    return TimesheetDay(
+      employeeId: asInt(json['employee_id']),
+      workDate: workDate,
+      status: DayStatus.parse(json['status']),
+      firstCheck: LocalTime.parse(json['first_check']),
+      lastCheck: LocalTime.parse(json['last_check']),
+      checkCount: asInt(json['check_count']),
+      // Read with asIntOrNull, never `?? 0`: the null is the information.
+      workedMinutes: asIntOrNull(json['worked_minutes']),
+      lateMinutes: asInt(json['late_minutes']),
+      earlyMinutes: asInt(json['early_minutes']),
+      latePenalty: Penalty.parse(json['late_penalty']),
+      earlyPenalty: Penalty.parse(json['early_penalty']),
+      attendancePenalty: Penalty.parse(json['attendance_penalty']),
+      firstSource: json['first_source'] == null
+          ? null
+          : CheckSource.parse(json['first_source']),
+      lastSource: json['last_source'] == null
+          ? null
+          : CheckSource.parse(json['last_source']),
+      isFinal: asBool(json['is_final']),
+      excusedBy: asIntOrNull(json['excused_by']),
+      excuseReason: asStringOrNull(json['excuse_reason']),
+      // None of the three on a server from before shifts: a day with no shifts.
+      shifts: ShiftFact.listFrom(json['shifts'], workDate),
+      absentShifts: asInt(json['absent_shifts']),
+      uncheckedShifts: asInt(json['unchecked_shifts']),
+    );
+  }
 
   bool get workedMinutesKnown => workedMinutes != null;
+
+  /// The day was read against shifts.
+  bool get hasShifts => shifts != null && shifts!.isNotEmpty;
 
   bool get isExcused => excusedBy != null;
 

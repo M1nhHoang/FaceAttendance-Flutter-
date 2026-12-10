@@ -553,7 +553,7 @@ void main() {
     ) async {
       await _openViolations(tester, _FakeServer());
 
-      for (final label in ['Tất cả', 'Đi trễ', 'Về sớm', 'Vắng', 'Thiếu giờ ra']) {
+      for (final label in ['Tất cả', 'Đi trễ', 'Về sớm', 'Vắng', 'Thiếu lượt chấm công']) {
         expect(_chip(label), findsOneWidget, reason: label);
         expect(tester.widget<AzFilterChip>(_chip(label)).count, isNull);
       }
@@ -575,7 +575,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(_dates(tester), ['Thứ 6, 06/11']);
 
-      await tester.tap(_chip('Thiếu giờ ra'));
+      await tester.tap(_chip('Thiếu lượt chấm công'));
       await tester.pumpAndSettle();
       expect(_dates(tester), ['Thứ 4, 18/11']);
 
@@ -1294,12 +1294,18 @@ void main() {
           'đi muộn',
           'miễn trừ',
           'check',
-          'thiếu lượt chấm',
           'chưa có lượt chấm ra',
           'tất cả vi phạm',
         ]) {
           expect(lower, isNot(contains(word)), reason: '$date: "$word"');
         }
+        // The board's "Thiếu lượt chấm", and not the chip's "Thiếu lượt chấm công",
+        // which has the word whole (3.2.3).
+        expect(
+          lower,
+          isNot(matches(RegExp('thiếu lượt chấm(?! công)'))),
+          reason: date,
+        );
       }
     });
 

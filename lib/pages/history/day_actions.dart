@@ -53,6 +53,7 @@ class DayActionSet {
   const DayActionSet({
     this.arrival = false,
     this.departure = false,
+    this.afternoon = false,
     this.leave,
   });
 
@@ -62,10 +63,34 @@ class DayActionSet {
   /// "Sửa giờ ra".
   final bool departure;
 
+  /// "Sửa giờ vào ca chiều": a day of shifts, for the check that starts the
+  /// afternoon.
+  final bool afternoon;
+
   /// "Ghi nghỉ phép" or "Bỏ nghỉ phép", or null for neither.
   final LeaveAction? leave;
 
-  bool get isEmpty => !arrival && !departure && leave == null;
+  bool get isEmpty => !arrival && !departure && !afternoon && leave == null;
+}
+
+/// Which time a form files: the day's arrival, the afternoon's, or the departure.
+enum TimeEdit {
+  /// "Sửa giờ vào": a check before the first one. On a day of shifts, the morning's.
+  arrival('Sửa giờ vào', 'Giờ vào'),
+
+  /// "Sửa giờ vào ca chiều": the check that starts the afternoon of a day of shifts.
+  afternoon('Sửa giờ vào ca chiều', 'Giờ vào ca chiều'),
+
+  /// "Sửa giờ ra": a check after the last one.
+  departure('Sửa giờ ra', 'Giờ ra');
+
+  const TimeEdit(this.title, this.label);
+
+  /// The form's title, which is the button's words.
+  final String title;
+
+  /// The label of the form's box for the time.
+  final String label;
 }
 
 /// Who may change what, as the server says it (`api/v1/attendance_api.py`,
@@ -90,6 +115,10 @@ class DayActionSet {
 ///   the middle of the policy's hours it is an arrival, so only "Sửa giờ ra" is offered;
 ///   from the middle on it may be the departure of somebody who forgot to check in, and
 ///   both are (somebody who came in at 14:00 has both).
+/// * A day of shifts (2026-12-09) has "Sửa giờ vào ca chiều" too, for the check that
+///   starts the afternoon, once the day has a check: the return from lunch somebody
+///   forgot. Not on a day off, where the server takes the last check for the
+///   departure whatever its time, and nobody owes a shift.
 class DayActionRules {
   const DayActionRules({required this.role, required this.myId});
 
@@ -116,6 +145,13 @@ class DayActionRules {
       // departure (D111).
       arrival: times && facts.lonelyCheck != CheckSide.arrival,
       departure: times && facts.arrival != null,
+      afternoon:
+          times &&
+          facts.arrival != null &&
+          facts.hasShifts &&
+          facts.shiftFacts.length >= 2 &&
+          !facts.isDayOff &&
+          facts.row?.status != DayStatus.dayOff,
       leave: !canLeave
           ? null
           : (facts.isExcused ? LeaveAction.withdraw : LeaveAction.write),
@@ -125,7 +161,8 @@ class DayActionRules {
 
 /// "Sửa giờ vào" and "Sửa giờ ra" side by side, and under them "Ghi nghỉ phép" or "Bỏ
 /// nghỉ phép", 8 apart, as the end of board 9 draws them. Nothing at all, not even a
-/// gap, for somebody who has none of them to offer.
+/// gap, for somebody who has none of them to offer. A day of shifts has "Sửa giờ vào ca
+/// chiều" on a row of its own between the two.
 ///
 /// Every one of them opens something over the page (a sheet on a phone, a dialog on a
 /// tablet) and tells there why it could not be done: the two edits and "Ghi nghỉ phép"
@@ -145,12 +182,10 @@ class DayActionButtons extends StatefulWidget {
   State<DayActionButtons> createState() => _DayActionButtonsState();
 }
 
-/// What a button is waiting for before its form can open: the policy of the day, which
-/// the two edits ask the server for.
-enum _Working { none, arrival, departure }
-
 class _DayActionButtonsState extends State<DayActionButtons> {
-  _Working _working = _Working.none;
+  /// What a button is waiting for before its form can open: the policy of the day,
+  /// which the edits ask the server for. Null for none.
+  TimeEdit? _working;
 
   @override
   Widget build(BuildContext context) {
@@ -161,8 +196,8 @@ class _DayActionButtonsState extends State<DayActionButtons> {
     if (set.isEmpty) return const SizedBox.shrink();
 
     // A button that is working keeps its colour and spins; the others wait.
-    VoidCallback? press(_Working which, VoidCallback action) =>
-        _working == _Working.none || _working == which ? action : null;
+    VoidCallback? press(TimeEdit which, VoidCallback action) =>
+        _working == null || _working == which ? action : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -175,7 +210,7 @@ class _DayActionButtonsState extends State<DayActionButtons> {
               if (set.arrival)
                 Expanded(
                   child: AzActionButton(
-                    label: 'Sửa giờ vào',
+                    label: TimeEdit.arrival.title,
                     icon: AzIcons.logIn,
                     // 10 at each side of the label and not the 16 of `large`: in a
                     // phone's sheet at 360 dp with the largest text size (1.3) each of
@@ -184,28 +219,42 @@ class _DayActionButtonsState extends State<DayActionButtons> {
                     // by "…" (verifier, S4 and S5). With 10 it has 112.
                     size: AzActionSize.pair,
                     expand: true,
-                    busy: _working == _Working.arrival,
+                    busy: _working == TimeEdit.arrival,
                     onPressed: press(
-                      _Working.arrival,
-                      () => _edit(departure: false),
+                      TimeEdit.arrival,
+                      () => _edit(TimeEdit.arrival),
                     ),
                   ),
                 ),
               if (set.departure)
                 Expanded(
                   child: AzActionButton(
-                    label: 'Sửa giờ ra',
+                    label: TimeEdit.departure.title,
                     icon: AzIcons.logOut,
                     size: AzActionSize.pair,
                     expand: true,
-                    busy: _working == _Working.departure,
+                    busy: _working == TimeEdit.departure,
                     onPressed: press(
-                      _Working.departure,
-                      () => _edit(departure: true),
+                      TimeEdit.departure,
+                      () => _edit(TimeEdit.departure),
                     ),
                   ),
                 ),
             ],
+          ),
+        // A day of shifts: the afternoon's arrival, a row of its own under the pair.
+        // Its words do not fit half of a phone's sheet beside another button.
+        if (set.afternoon)
+          AzActionButton(
+            label: TimeEdit.afternoon.title,
+            icon: AzIcons.logIn,
+            size: AzActionSize.pair,
+            expand: true,
+            busy: _working == TimeEdit.afternoon,
+            onPressed: press(
+              TimeEdit.afternoon,
+              () => _edit(TimeEdit.afternoon),
+            ),
           ),
         if (set.leave case final leave?)
           AzActionButton(
@@ -217,34 +266,49 @@ class _DayActionButtonsState extends State<DayActionButtons> {
             size: AzActionSize.large,
             expand: true,
             // Nothing is waited for here: the form or the question opens at once.
-            onPressed: _working == _Working.none ? () => _leave(leave) : null,
+            onPressed: _working == null ? () => _leave(leave) : null,
           ),
       ],
     );
   }
 
-  Future<void> _edit({required bool departure}) async {
+  Future<void> _edit(TimeEdit edit) async {
     final actions = widget.actions;
     final facts = widget.facts;
-    setState(
-      () => _working = departure ? _Working.departure : _Working.arrival,
-    );
+    setState(() => _working = edit);
     // The hour at which the server starts a day, and the hours the day is meant to
     // have, are the policy's. Asked for here and not assumed: a time typed for the small
     // hours must be filed under this day, and a check cannot be taken back.
     final policy = await _policyOf(actions.employeeId, facts.date);
     if (!mounted) return;
-    setState(() => _working = _Working.none);
+    setState(() => _working = null);
 
-    final suggestion = departure
-        ? (policy?.endTime ?? const ClockTime(17, 30))
-        : (policy?.startTime ?? const ClockTime(8, 0));
+    // The hour the box starts with: the start of the day (of the afternoon), or its
+    // end. On a day of shifts the shifts are the ones that read the day.
+    final shifts = facts.shiftFacts;
+    final suggestion = switch (edit) {
+      TimeEdit.arrival =>
+        shifts.isNotEmpty
+            ? shifts.first.span.start
+            : (policy?.startTime ?? const ClockTime(8, 0)),
+      TimeEdit.afternoon =>
+        shifts.length >= 2
+            ? shifts[1].span.start
+            : (policy?.shifts?.elementAtOrNull(1)?.start ??
+                  const ClockTime(13, 0)),
+      TimeEdit.departure =>
+        shifts.isNotEmpty
+            ? shifts.last.span.end
+            : (policy?.endTime ?? const ClockTime(17, 30)),
+    };
     await showTimeForm(
       context,
       actions: actions,
       facts: facts,
-      departure: departure,
+      edit: edit,
       boundaryHour: policy?.dayBoundaryHour ?? defaultDayBoundaryHour,
+      leadMinutes:
+          policy?.shiftLeadMinutes ?? WorkPolicy.defaultShiftLeadMinutes,
       initial: suggestion.format(),
     );
   }
@@ -412,20 +476,23 @@ const String _fault = 'Không làm được.';
 ///
 /// [initial] is what the box starts with: the hour the policy starts or ends the day,
 /// selected, so that typing replaces it. [boundaryHour] is the hour before which the
-/// server files a check under the day before.
+/// server files a check under the day before. [leadMinutes] is how long before a shift
+/// starts a check already starts it, for a day of shifts.
 Future<void> showTimeForm(
   BuildContext context, {
   required DayActions actions,
   required DayFacts facts,
-  required bool departure,
+  required TimeEdit edit,
   required int boundaryHour,
   required String initial,
+  int leadMinutes = WorkPolicy.defaultShiftLeadMinutes,
 }) {
   Widget form(bool asDialog) => _TimeForm(
     actions: actions,
     facts: facts,
-    departure: departure,
+    edit: edit,
     boundaryHour: boundaryHour,
+    leadMinutes: leadMinutes,
     initial: initial,
     asDialog: asDialog,
   );
@@ -783,16 +850,18 @@ class _TimeForm extends StatefulWidget {
   const _TimeForm({
     required this.actions,
     required this.facts,
-    required this.departure,
+    required this.edit,
     required this.boundaryHour,
+    required this.leadMinutes,
     required this.initial,
     required this.asDialog,
   });
 
   final DayActions actions;
   final DayFacts facts;
-  final bool departure;
+  final TimeEdit edit;
   final int boundaryHour;
+  final int leadMinutes;
   final String initial;
   final bool asDialog;
 
@@ -819,7 +888,7 @@ class _TimeFormState extends State<_TimeForm> {
   /// "Bỏ thay đổi?" is on screen.
   bool _asking = false;
 
-  String get _title => widget.departure ? 'Sửa giờ ra' : 'Sửa giờ vào';
+  String get _title => widget.edit.title;
 
   /// Something was typed that has not been saved: a time other than the one the box
   /// started with, or a reason.
@@ -864,6 +933,46 @@ class _TimeFormState extends State<_TimeForm> {
     if (discard && mounted) Navigator.of(context).pop();
   }
 
+  /// Why [moment] cannot be filed as what this form is for, or null when it can.
+  ///
+  /// A day of shifts adds the server's reading of a check's role from its time
+  /// (`time_entry.dart`): the morning's arrival is before the morning ends, the
+  /// afternoon's is in its window and first there, and a departure is not where the
+  /// server would take it for the return from lunch.
+  String? _problemWith(DateTime moment) {
+    final facts = widget.facts;
+    final now = widget.actions.now();
+    switch (widget.edit) {
+      case TimeEdit.afternoon:
+        return shiftArrivalProblem(
+          moment: moment,
+          now: now,
+          facts: facts,
+          index: 1,
+          leadMinutes: widget.leadMinutes,
+        );
+      case TimeEdit.arrival:
+      case TimeEdit.departure:
+        final departure = widget.edit == TimeEdit.departure;
+        return timeProblem(
+              departure: departure,
+              moment: moment,
+              now: now,
+              workDate: facts.date,
+              boundaryHour: widget.boundaryHour,
+              first: facts.row?.firstCheck,
+              latest: latestCheckOf(facts),
+            ) ??
+            (departure
+                ? shiftDepartureProblem(
+                    moment: moment,
+                    facts: facts,
+                    leadMinutes: widget.leadMinutes,
+                  )
+                : morningArrivalProblem(moment: moment, facts: facts));
+    }
+  }
+
   Future<void> _save() async {
     if (_busy) return;
     final parsed = parseClock(_time.text);
@@ -879,15 +988,7 @@ class _TimeFormState extends State<_TimeForm> {
         parsed.minute,
         boundaryHour: widget.boundaryHour,
       );
-      timeIssue = timeProblem(
-        departure: widget.departure,
-        moment: moment,
-        now: widget.actions.now(),
-        workDate: widget.facts.date,
-        boundaryHour: widget.boundaryHour,
-        first: widget.facts.row?.firstCheck,
-        latest: latestCheckOf(widget.facts),
-      );
+      timeIssue = _problemWith(moment);
     }
     if (moment == null || timeIssue != null || reasonIssue != null) {
       setState(() {
@@ -957,7 +1058,7 @@ class _TimeFormState extends State<_TimeForm> {
                     boundaryHour: widget.boundaryHour,
                   );
               return AzTextBox(
-                label: widget.departure ? 'Giờ ra' : 'Giờ vào',
+                label: widget.edit.label,
                 required: true,
                 controller: _time,
                 focusNode: _timeFocus,

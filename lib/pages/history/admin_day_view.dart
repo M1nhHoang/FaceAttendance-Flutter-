@@ -595,8 +595,12 @@ class _DayTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // The two time columns grow with the text size, as the text in them does.
+    // The time columns grow with the text size, as the text in them does.
     final column = MediaQuery.textScalerOf(context).scale(48);
+    // A day somebody worked in shifts has a column for the afternoon's arrival,
+    // between the arrival and the departure: "Vào", "Chiều", "Ra" (the workbook's
+    // "Vào ca chiều", in the room a column of 48 has).
+    final shifts = roster.withShifts;
 
     return AzCard(
       padding: EdgeInsets.zero,
@@ -650,6 +654,17 @@ class _DayTable extends StatelessWidget {
                       style: _head,
                     ),
                   ),
+                  if (shifts) ...[
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: column,
+                      child: Text(
+                        'Chiều',
+                        textAlign: TextAlign.right,
+                        style: _head,
+                      ),
+                    ),
+                  ],
                   const SizedBox(width: 12),
                   SizedBox(
                     width: column,
@@ -670,6 +685,7 @@ class _DayTable extends StatelessWidget {
                 first: i == 0,
                 selected: shown[i].employeeId == selectedId,
                 column: column,
+                shifts: shifts,
                 onTap: () => onTap(shown[i]),
               ),
         ],
@@ -696,6 +712,7 @@ class _PersonLine extends StatelessWidget {
     required this.selected,
     required this.column,
     required this.onTap,
+    this.shifts = false,
   });
 
   final PersonDay day;
@@ -705,6 +722,9 @@ class _PersonLine extends StatelessWidget {
   /// The width of the arrival column and of the departure column.
   final double column;
   final VoidCallback onTap;
+
+  /// The list has the afternoon's column ([DayRoster.withShifts]).
+  final bool shifts;
 
   static final TextStyle _time = AppType.timeRow;
 
@@ -771,9 +791,9 @@ class _PersonLine extends StatelessWidget {
                 if (day.statusText != null)
                   // Nothing was recorded and the server has a word for the day:
                   // "Vắng", or "Nghỉ phép" when somebody has excused it. It takes
-                  // the place of both time columns.
+                  // the place of every time column.
                   SizedBox(
-                    width: column * 2 + 12,
+                    width: shifts ? column * 3 + 24 : column * 2 + 12,
                     child: Text(
                       day.statusText!,
                       textAlign: TextAlign.right,
@@ -784,13 +804,35 @@ class _PersonLine extends StatelessWidget {
                       ),
                     ),
                   )
-                else ...[
+                else if (facts.hasShifts) ...[
+                  // A day of shifts: each shift's line, the web page's tile in
+                  // columns, then the departure.
+                  for (final index in const [0, 1]) ...[
+                    if (index > 0) const SizedBox(width: 12),
+                    _shiftColumn(index),
+                  ],
+                  const SizedBox(width: 12),
+                  _TimeColumn(
+                    width: column,
+                    text: day.departureText,
+                    nextDay: facts.departure?.nextDay ?? false,
+                    colour: _colour(
+                      late: facts.flaggedEarly || facts.flaggedMissing,
+                    ),
+                  ),
+                ] else ...[
                   _TimeColumn(
                     width: column,
                     text: day.arrivalText,
                     nextDay: facts.arrival?.nextDay ?? false,
                     colour: _colour(late: facts.flaggedLate),
                   ),
+                  // A day without shifts on a list that has the afternoon's
+                  // column leaves it empty, as the workbook does.
+                  if (shifts) ...[
+                    const SizedBox(width: 12),
+                    SizedBox(width: column),
+                  ],
                   const SizedBox(width: 12),
                   _TimeColumn(
                     width: column,
@@ -815,6 +857,25 @@ class _PersonLine extends StatelessWidget {
     if (late) return AppPalette.warn;
     if (day.facts.isExcused) return AppPalette.leaveInk;
     return AppPalette.ink;
+  }
+
+  /// The column of the shift at [index] on a day of shifts: its arrival, amber when
+  /// the shift was started late; "Vắng" in red for a shift not worked; "?" in amber for
+  /// one worked without its arrival check; "-" when there is nothing to say; empty for
+  /// what a day still open has not come to yet.
+  Widget _shiftColumn(int index) {
+    final line = day.shiftLine(index);
+    final colour = line == null || !line.strong
+        ? _colour(late: false)
+        : (line.kind == ShiftLineKind.absent
+              ? AppPalette.danger
+              : AppPalette.warn);
+    return _TimeColumn(
+      width: column,
+      text: line?.text,
+      nextDay: line?.nextDay ?? false,
+      colour: colour,
+    );
   }
 }
 

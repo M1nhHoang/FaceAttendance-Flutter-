@@ -7,6 +7,7 @@ import '../local_time.dart';
 import '../vi_messages.dart';
 import 'enums.dart';
 import 'json_read.dart';
+import 'shift.dart';
 
 /// One check: a fact, with no direction.
 ///
@@ -169,6 +170,11 @@ class DaySummary {
   final ClockTime? expectedEnd;
   final int? minWorkedMinutes;
 
+  /// The day's shifts when the person's policy has them, each with the check that
+  /// started it so far, and nothing judged: the day is not over. Null for a person
+  /// whose policy has none, and from a server that predates shifts.
+  final List<ShiftFact>? shifts;
+
   const DaySummary({
     required this.workDate,
     required this.status,
@@ -180,22 +186,43 @@ class DaySummary {
     this.expectedStart,
     this.expectedEnd,
     this.minWorkedMinutes,
+    this.shifts,
   });
 
-  factory DaySummary.fromJson(Map<String, dynamic> json) => DaySummary(
-    workDate: LocalTime.parse(json['work_date']) ?? DateTime.now(),
-    status: PresenceStatus.parse(json['status']),
-    firstCheck: LocalTime.parse(json['first_check']),
-    lastCheck: LocalTime.parse(json['last_check']),
-    checkCount: asInt(json['check_count']),
-    minutesSoFar: asInt(json['minutes_so_far']),
-    checks: asObjectList(json['checks']).map(TimeCheck.fromJson).toList(),
-    expectedStart: ClockTime.tryParse(json['expected_start']),
-    expectedEnd: ClockTime.tryParse(json['expected_end']),
-    minWorkedMinutes: asIntOrNull(json['min_worked_minutes']),
-  );
+  factory DaySummary.fromJson(Map<String, dynamic> json) {
+    final workDate = LocalTime.parse(json['work_date']) ?? DateTime.now();
+    return DaySummary(
+      workDate: workDate,
+      status: PresenceStatus.parse(json['status']),
+      firstCheck: LocalTime.parse(json['first_check']),
+      lastCheck: LocalTime.parse(json['last_check']),
+      checkCount: asInt(json['check_count']),
+      minutesSoFar: asInt(json['minutes_so_far']),
+      checks: asObjectList(json['checks']).map(TimeCheck.fromJson).toList(),
+      expectedStart: ClockTime.tryParse(json['expected_start']),
+      expectedEnd: ClockTime.tryParse(json['expected_end']),
+      minWorkedMinutes: asIntOrNull(json['min_worked_minutes']),
+      shifts: ShiftFact.listFrom(json['shifts'], workDate),
+    );
+  }
 
   bool get hasChecks => checkCount > 0;
+
+  /// The person's policy divides the day into shifts.
+  bool get hasShifts => shifts != null && shifts!.isNotEmpty;
+
+  /// The shift [check] started, by its position in the day, or null when it
+  /// started none. Matched to the second, as the web page matches them: the
+  /// server's arrival is the check's own time.
+  int? shiftStartedBy(TimeCheck check) {
+    final list = shifts;
+    if (list == null) return null;
+    for (var i = 0; i < list.length; i++) {
+      final arrival = list[i].arrival;
+      if (arrival != null && sameSecond(arrival, check.loggedAt)) return i;
+    }
+    return null;
+  }
 
   /// True while exactly one check exists. Nothing should be inferred from it
   /// beyond "they are in": the day may still end normally.

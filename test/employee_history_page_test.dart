@@ -1296,7 +1296,7 @@ void main() {
 
       // The chips of the new list, and none of the old screen's: no menu of
       // "Tất cả vi phạm", no header of its own.
-      for (final label in ['Tất cả', 'Đi trễ', 'Về sớm', 'Vắng', 'Thiếu giờ ra']) {
+      for (final label in ['Tất cả', 'Đi trễ', 'Về sớm', 'Vắng', 'Thiếu lượt chấm công']) {
         expect(find.text(label), findsWidgets, reason: label);
       }
       expect(find.text('Tất cả vi phạm'), findsNothing);
