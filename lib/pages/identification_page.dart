@@ -15,6 +15,7 @@ import '../utils/camera_frame.dart';
 import '../utils/camera_input.dart';
 import '../utils/camera_lifecycle.dart';
 import '../utils/route_observer.dart';
+import '../widgets/location_panel.dart';
 import '../widgets/widgets.dart';
 
 final FlutterTts flutterTts = FlutterTts();
@@ -100,8 +101,28 @@ class _IdentificationPageState extends State<IdentificationPage>
   /// Followed for as long as this screen is open; see `check_location.dart`.
   /// The address is looked up from the same fixes and shown on the result card
   /// only when it belongs to the fix the check was sent with.
+  ///
+  /// It also says whether location is ready for a check at all. While it is
+  /// not, the hint gives way to a panel that says what is missing, and no
+  /// frame is sent.
   late final CheckAddress _address = CheckAddress(onChanged: _onAddress);
-  late final CheckLocation _location = CheckLocation(onFix: _address.offer);
+  late final CheckLocation _location = CheckLocation(
+    onFix: _address.offer,
+    onStateChanged: _onLocationState,
+  );
+
+  /// Location became ready, or stopped being ready, or the panel's button is
+  /// at work: the panel comes or goes. Brackets drawn before a block would
+  /// stay frozen on screen, since no frame is looked at while it lasts.
+  void _onLocationState() {
+    if (!mounted) return;
+    setState(() {
+      if (_location.blocksChecks) {
+        _hasFaceDetected = false;
+        _facesDetected = [];
+      }
+    });
+  }
 
   /// The fix the check was sent with, or null when it went without one.
   CheckFix? _sentFix;
@@ -325,6 +346,9 @@ class _IdentificationPageState extends State<IdentificationPage>
   Future<void> onCameraFrame(CameraImage image) async {
     if (!isCameraStreamActive) return;
     if (_isSending) return;
+    // Location is not ready: nothing may be sent, so nothing is looked for.
+    // The panel says why, and the preview keeps running behind it.
+    if (_location.blocksChecks) return;
 
     // Detection runs on at most one frame in three, and at most once a second:
     // ML Kit in accurate mode does not keep up with the stream, and a backlog
@@ -353,6 +377,10 @@ class _IdentificationPageState extends State<IdentificationPage>
       if (inputImage == null) return;
 
       final faces = await _faceDetector.processImage(inputImage);
+      // Location may have stopped being ready while the detector ran. The
+      // panel is up then: this frame is neither shown nor sent, or its
+      // brackets would stay frozen on the face behind the panel.
+      if (_location.blocksChecks) return;
 
       final now = DateTime.now();
 
@@ -448,20 +476,25 @@ class _IdentificationPageState extends State<IdentificationPage>
         return;
       }
 
-      // Location is attached when a fresh fix is available and simply left out
-      // when it is not. v1 refused to send at all without a fix, which meant an
-      // employee with GPS switched off could not check in; the schema takes
-      // both coordinates or neither, so absent is a valid answer.
-      //
-      // Only a fix taken moments ago and accurate to a few tens of metres is
-      // used. Without one this waits a few seconds for a new fix, and says so
-      // on the hint strip while it does.
+      // Location is attached when a fresh fix is available. Only a fix taken
+      // moments ago and accurate to a few tens of metres is used at once;
+      // without one this waits a few seconds for a new fix, and says so on the
+      // hint strip while it does.
       final fix = await _location.fixForCheck(
         onWaiting: () => _setCapture(_Capture.locating),
       );
-      // Without a position the server is told why: refused permission and a
-      // switched-off location are marked on the day for HR ("Tắt định vị"), a
-      // weak signal is not. Asked of the platform now, not remembered.
+      // Without one, location must still be on for the check to go: the
+      // platform is asked again now, and with permission refused or location
+      // switched off (or Play services' dialog refused meanwhile) the panel
+      // comes up and nothing is sent. With location on and simply no fix in
+      // time, the check goes without coordinates.
+      if (fix == null && await _location.blockedWithoutFix()) {
+        traceLocation('phone check not sent: location ${_location.state.name}');
+        return;
+      }
+      // Why there is no position, for the record (`location_missing`). Any
+      // phone check without coordinates is marked "Không có vị trí" for a
+      // group with an office, whatever the reason.
       final missing = fix == null ? await _location.missingReason() : null;
       traceLocation(
         'phone check sends: ${fix ?? 'no coordinates, ${missing?.wire ?? 'reason unknown'}'}',
@@ -549,6 +582,11 @@ class _IdentificationPageState extends State<IdentificationPage>
       return;
     } on ApiException catch (error) {
       if (!mounted) return;
+
+      // This version is too old for the server. The update dialog is already
+      // over this screen (`ApiClient.onUpgradeRequired`); a red card under it
+      // would only repeat it.
+      if (error.isUpgradeRequired) return;
 
       if (error.isForbidden) {
         // The signed-in identity is authoritative and the face has to agree with
@@ -746,7 +784,10 @@ class _IdentificationPageState extends State<IdentificationPage>
                 decoration: BoxDecoration(gradient: CameraInk.scrim),
               ),
 
-              if (_hasFaceDetected &&
+              // None while the location panel is up: nothing is being looked
+              // for, and a face marked as found would say otherwise.
+              if (!_location.blocksChecks &&
+                  _hasFaceDetected &&
                   _facesDetected.isNotEmpty &&
                   cameraController != null &&
                   cameraController!.value.isInitialized)
@@ -780,7 +821,7 @@ class _IdentificationPageState extends State<IdentificationPage>
                 left: gutter,
                 right: gutter,
                 bottom: AppSpace.section,
-                child: _hintStrip(isTablet),
+                child: _locationPanel(isTablet) ?? _hintStrip(isTablet),
               ),
 
               if (_showResult)
@@ -868,6 +909,21 @@ class _IdentificationPageState extends State<IdentificationPage>
           ],
         ),
       ),
+    );
+  }
+
+  /// What stops checks while location is not ready, with the button that fixes
+  /// it, or null when nothing does. It takes the hint's place: a hint to look
+  /// at the camera would be a promise the screen cannot keep.
+  Widget? _locationPanel(bool isTablet) {
+    if (!_location.blocksChecks) return null;
+    final copy = locationPanelCopy(_location.state, defaultTargetPlatform);
+    if (copy == null) return null;
+    return LocationPanel(
+      copy: copy,
+      busy: _location.isResolving,
+      isTablet: isTablet,
+      onPressed: () => unawaited(_location.resolve()),
     );
   }
 

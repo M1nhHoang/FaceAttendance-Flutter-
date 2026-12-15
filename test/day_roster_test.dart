@@ -302,10 +302,10 @@ void main() {
       expect(_names(roster.visible(DayFilter.early, '')), ['Trần Quang Dương']);
     });
 
-    test('a check outside the office, or with location off, has a kind of its own, '
+    test('a check outside the office, or without a position, has a kind of its own, '
         'before "Nghỉ phép"', () {
-      // On the 19th Hoàng checked in outside the office, and Dương left with location
-      // switched off: the marks the server puts on a cell (services/geofence.py).
+      // On the 19th Hoàng checked in outside the office, and Dương left without a
+      // position: the marks the server puts on a cell (services/geofence.py).
       final people = samplePeople();
       List<Map<String, dynamic>> cellsOfPerson(int index) =>
           (people[index]['cells'] as List).cast<Map<String, dynamic>>();
@@ -318,8 +318,8 @@ void main() {
       final duong = cellsOfPerson(1);
       duong[18] = {
         ...duong[18],
-        'location_off': {'first': false, 'last': true, 'others': <String>[]},
-        'location_note': 'Chấm công khi đã tắt định vị',
+        'no_location': {'first': false, 'last': true, 'others': <String>[]},
+        'location_note': 'Chấm công không có vị trí',
       };
       final roster = DayRoster.of(
         CompanyMonth.fromJson(companyJson(people: people)),
@@ -332,11 +332,11 @@ void main() {
         'Thiếu lượt chấm công 1',
         'Vắng 1',
         'Ngoài phạm vi văn phòng 1',
-        'Tắt định vị 1',
+        'Không có vị trí 1',
         'Nghỉ phép 1',
       ]);
       expect(_names(roster.visible(DayFilter.outside, '')), ['Hồ Lê Minh Hoàng']);
-      expect(_names(roster.visible(DayFilter.locationOff, '')), ['Trần Quang Dương']);
+      expect(_names(roster.visible(DayFilter.noLocation, '')), ['Trần Quang Dương']);
       expect(roster.countOf(DayFilter.outside), 1);
       expect(roster.countOf(DayFilter.all), 5);
     });
@@ -344,7 +344,7 @@ void main() {
     test('a day with no such check offers neither kind', () {
       expect(
         _roster(19).chips.map((c) => c.filter),
-        isNot(anyOf(contains(DayFilter.outside), contains(DayFilter.locationOff))),
+        isNot(anyOf(contains(DayFilter.outside), contains(DayFilter.noLocation))),
       );
     });
   });

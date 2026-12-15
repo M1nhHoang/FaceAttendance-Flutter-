@@ -685,8 +685,8 @@ class _PlaceBlock extends StatelessWidget {
 /// coordinates ([_MapLink]), then (for HR and admin) what was written about the
 /// check and who wrote it, each on a line of its own. The labels the web page puts
 /// beside the time follow the position: "Ngoài phạm vi" for a check made outside
-/// the office, "Tắt định vị" for one sent with location refused or switched off,
-/// and "Vị trí giả" for a mocked position.
+/// the office, "Không có vị trí" for a phone check sent without a position, and
+/// "Vị trí giả" for a mocked position.
 class _PlaceLines extends StatelessWidget {
   const _PlaceLines({
     required this.check,
@@ -711,11 +711,13 @@ class _PlaceLines extends StatelessWidget {
   Widget build(BuildContext context) {
     final located = check.hasPlace;
     // Null for a check HR typed in that has no place: no second line at all.
-    final line = check.placeLine;
+    // Null too for a check tagged "Không có vị trí" below: the amber "Chưa có
+    // vị trí" would say the same thing twice.
+    final line = check.isNoLocation ? null : check.placeLine;
     final distance = check.distanceLine;
     final tags = [
       if (check.isOutside) 'Ngoài phạm vi',
-      if (check.isLocationOff) 'Tắt định vị',
+      if (check.isNoLocation) 'Không có vị trí',
       if (check.hasMockedPosition) 'Vị trí giả',
     ];
 

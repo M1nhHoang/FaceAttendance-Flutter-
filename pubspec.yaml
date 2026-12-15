@@ -70,7 +70,11 @@ dependencies:
   # Opens a check's coordinates in Google Maps, or in the browser on a phone
   # without Maps, from "Mở bản đồ" in the day panel (decision D147).
   url_launcher: ^6.3.1
-  
+  # The installed version name, sent as X-App-Version with every request and
+  # compared with the server's minimum (forced update). Already locked as a
+  # transitive dependency of firebase_core at this version.
+  package_info_plus: ^8.3.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

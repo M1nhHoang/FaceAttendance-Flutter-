@@ -39,7 +39,7 @@ class SheetCell {
     this.excuseReason,
     this.policyId,
     this.outside = false,
-    this.locationOff = false,
+    this.noLocation = false,
     this.locationNote = '',
     this.shifts,
     this.absentShifts = 0,
@@ -72,7 +72,7 @@ class SheetCell {
       policyId: asIntOrNull(json['policy_id']),
       // Which checks, or null: only whether there are any is kept ([SheetDay]).
       outside: json['outside'] != null,
-      locationOff: json['location_off'] != null,
+      noLocation: json['no_location'] != null,
       locationNote: asString(json['location_note']),
       // A day read against shifts; none of the three on a server from before them.
       shifts: ShiftFact.listFrom(json['shifts'], date),
@@ -123,8 +123,8 @@ class SheetCell {
   /// A phone check of the day was made outside the group's office.
   final bool outside;
 
-  /// A phone check of the day was sent with location refused or switched off.
-  final bool locationOff;
+  /// A phone check of the day was sent without a position.
+  final bool noLocation;
 
   /// The server's sentence about those checks; empty when neither.
   final String locationNote;
@@ -145,7 +145,7 @@ class SheetCell {
     credit: credit,
     dayOff: dayOff,
     outside: outside,
-    locationOff: locationOff,
+    noLocation: noLocation,
     locationNote: locationNote,
   );
 

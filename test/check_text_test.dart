@@ -19,7 +19,7 @@ TimeCheck _check(Map<String, dynamic> extra) => TimeCheck.fromJson({
 });
 
 void main() {
-  group('outside the office, and location off', () {
+  group('outside the office, and without a position', () {
     test('how far a check outside the office was, in the web page\'s words', () {
       final away = _check({
         'latitude': 16.03,
@@ -40,10 +40,12 @@ void main() {
       expect(_check({}).isOutside, isFalse);
     });
 
-    test('only an explicit true is location off', () {
-      expect(_check({'location_off': true}).isLocationOff, isTrue);
-      expect(_check({'location_off': false}).isLocationOff, isFalse);
-      expect(_check({}).isLocationOff, isFalse);
+    test('only an explicit true is a check without a position', () {
+      expect(_check({'no_location': true}).isNoLocation, isTrue);
+      expect(_check({'no_location': false}).isNoLocation, isFalse);
+      expect(_check({}).isNoLocation, isFalse);
+      // The old name is not read.
+      expect(_check({'location_off': true}).isNoLocation, isFalse);
     });
 
     test('distances are the page\'s distanceText', () {

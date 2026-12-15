@@ -232,12 +232,12 @@ class DayFacts {
   /// server measured it. Display only, as on the web page: no score changes.
   bool get isOutside => sheet?.outside ?? false;
 
-  /// A phone check of the day was sent with location refused or switched off.
-  bool get isLocationOff => sheet?.locationOff ?? false;
+  /// A phone check of the day was sent without a position.
+  bool get isNoLocation => sheet?.noLocation ?? false;
 
   /// The day carries the web page's red corner: a check outside the office, or
-  /// one with location switched off (`.offsite` in `style.css`).
-  bool get hasPlaceMark => isOutside || isLocationOff;
+  /// one without a position (`.offsite` in `style.css`).
+  bool get hasPlaceMark => isOutside || isNoLocation;
 
   /// The server's sentence about those checks, one line each ("Chấm công ngoài
   /// phạm vi công ty"); empty when the day has no mark.
@@ -628,10 +628,12 @@ class DayFacts {
     final leave = leaveLabel;
     if (leave != null) out.add(DayChip(leave, DayChipTone.ok));
     // Last, as on the page: a day can be on time and still have a check made
-    // away from the office, or with location switched off. Which check it was
-    // is on its line in the list below.
+    // away from the office, or without a position. Which check it was is on
+    // its line in the list below.
     if (isOutside) out.add(const DayChip('Ngoài phạm vi', DayChipTone.bad));
-    if (isLocationOff) out.add(const DayChip('Tắt định vị', DayChipTone.bad));
+    if (isNoLocation) {
+      out.add(const DayChip('Không có vị trí', DayChipTone.bad));
+    }
     return out;
   }
 

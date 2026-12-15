@@ -93,9 +93,9 @@ extension CheckText on TimeCheck {
   /// explicit true counts: false is inside, null is not judged.
   bool get isOutside => outside == true;
 
-  /// The check was sent with location refused or switched off. Only an explicit
-  /// true counts: a weak signal is false, an older build null.
-  bool get isLocationOff => locationOff == true;
+  /// A phone check sent without a position, in a group with an office. Only an
+  /// explicit true counts: false has a position, null is not judged.
+  bool get isNoLocation => noLocation == true;
 
   /// "Cách văn phòng 1.2 km", under the coordinates of a check made outside the
   /// office, as the web page prints it; null for every other check.

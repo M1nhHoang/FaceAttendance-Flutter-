@@ -7,8 +7,8 @@ import 'package:flutter_application_1/pages/history/month_calendar.dart';
 import 'package:flutter_application_1/theme/app_theme.dart';
 
 /// The web page's red corner on a day of the month (`.tile.offsite`, 2026-12-08): a
-/// phone check of the day made outside the group's office, or sent with location
-/// refused or switched off. It is drawn over the tile, so the tile keeps its size.
+/// phone check of the day made outside the group's office, or sent without a
+/// position. It is drawn over the tile, so the tile keeps its size.
 
 final DateTime _today = DateTime(2026, 11, 23);
 
@@ -31,7 +31,7 @@ TimesheetDay _row(int day) => TimesheetDay.fromJson({
 });
 
 /// November 2026, with the 16th marked as [mark] says and the 17th worked plainly.
-List<DayFacts> _month({bool outside = false, bool off = false}) => [
+List<DayFacts> _month({bool outside = false, bool none = false}) => [
   for (var d = 1; d <= 30; d++)
     DayFacts(
       date: DateTime(2026, 11, d),
@@ -42,9 +42,11 @@ List<DayFacts> _month({bool outside = false, bool off = false}) => [
         credit: d == 16 || d == 17 ? '1' : '',
         dayOff: DateTime(2026, 11, d).weekday >= DateTime.saturday,
         outside: d == 16 && outside,
-        locationOff: d == 16 && off,
-        locationNote: d == 16 && (outside || off)
+        noLocation: d == 16 && none,
+        locationNote: d == 16 && outside
             ? 'Chấm công ngoài phạm vi công ty'
+            : d == 16 && none
+            ? 'Chấm công không có vị trí'
             : '',
       ),
     ),
@@ -103,10 +105,13 @@ void main() {
     );
   });
 
-  testWidgets('a day with a check sent with location off has it too', (tester) async {
-    await _pump(tester, _month(off: true));
+  testWidgets('a day with a check sent without a position has it too', (tester) async {
+    await _pump(tester, _month(none: true));
 
+    expect(_corners(), findsOneWidget);
     expect(find.descendant(of: _tile(16), matching: _corners()), findsOneWidget);
+    final label = tester.widget<Semantics>(_tile(16)).properties.label!;
+    expect(label, endsWith(', chấm công không có vị trí'));
   });
 
   testWidgets('the corner takes no room: the tile is the size of a plain one', (

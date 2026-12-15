@@ -59,6 +59,11 @@ class ApiException implements Exception {
   /// Station check-in is not configured on this server (no STATION_SHARED_KEY).
   bool get isStationDisabled => statusCode == 503;
 
+  /// This version of the app is older than the server's minimum, so the server
+  /// takes no checks from it. The client has already opened the update dialog
+  /// (`ApiClient.onUpgradeRequired`); a screen only has to stay quiet.
+  bool get isUpgradeRequired => statusCode == 426;
+
   /// This account has no enrolled face, so no frame will ever be recognised.
   ///
   /// A 422 at a camera is normally transient -- hold still, move into the light

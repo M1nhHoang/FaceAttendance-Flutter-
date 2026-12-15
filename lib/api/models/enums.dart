@@ -213,11 +213,12 @@ enum PushPlatform {
 }
 
 /// Why a phone check goes without a position: what `location_missing` on
-/// `POST /checks/mobile` carries.
+/// `POST /checks/mobile` carries, and the server keeps on the record.
 ///
-/// The server marks the first two as "Tắt định vị" for a group with an office,
-/// and not the third: a weak signal indoors is nobody's doing. A check sent with
-/// none of them (an older build) is never marked.
+/// It no longer decides any mark. Since 2026-12-10 every phone check without a
+/// position is marked "Không có vị trí" in a group with an office, whatever the
+/// reason, and the app does not send a check at all with permission refused or
+/// location switched off, so what goes out is almost always [noFix].
 enum LocationMissing {
   /// Location permission refused.
   denied('denied'),

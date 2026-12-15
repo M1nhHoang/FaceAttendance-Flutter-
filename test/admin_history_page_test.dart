@@ -2429,7 +2429,7 @@ void main() {
       expect(_people(tester), hasLength(5));
     });
 
-    testWidgets('a check outside the office, or with location off: a label on the '
+    testWidgets('a check outside the office, or without a position: a label on the '
         'person\'s line, and a kind of its own', (tester) async {
       await _pump(
         tester,
@@ -2440,8 +2440,8 @@ void main() {
               'location_note': 'Chấm công ngoài phạm vi công ty',
             },
             'Võ Ngọc Đức': {
-              'location_off': {'first': true, 'last': false, 'others': <String>[]},
-              'location_note': 'Chấm công khi đã tắt định vị',
+              'no_location': {'first': true, 'last': false, 'others': <String>[]},
+              'location_note': 'Chấm công không có vị trí',
             },
           }),
         ),
@@ -2449,7 +2449,8 @@ void main() {
 
       // The labels stand under the names, the times keep their place.
       expect(find.text('Ngoài phạm vi'), findsOneWidget);
-      expect(find.text('Tắt định vị'), findsOneWidget);
+      expect(find.text('Không có vị trí'), findsOneWidget);
+      expect(find.text('Tắt định vị'), findsNothing);
       expect(
         tester.getRect(find.text('Ngoài phạm vi')).top,
         greaterThan(tester.getRect(find.text('Hồ Lê Minh Hoàng')).top),
@@ -2459,13 +2460,18 @@ void main() {
         'Tất cả 5',
         'Chưa có giờ ra 3',
         'Ngoài phạm vi văn phòng 1',
-        'Tắt định vị 1',
+        'Không có vị trí 1',
         'Chưa chấm công 2',
       ]);
       await _tapChip(tester, 'Ngoài phạm vi văn phòng');
       expect(_people(tester), ['Hồ Lê Minh Hoàng']);
       expect(_filterOn(tester), 'Ngoài phạm vi văn phòng');
       expect(tester.widget<AzFilterButton>(_filterButton).count, 1);
+
+      // The other kind keeps only the person whose check had no position.
+      await _tapChip(tester, 'Không có vị trí');
+      expect(_people(tester), ['Võ Ngọc Đức']);
+      expect(_filterOn(tester), 'Không có vị trí');
     });
 
     testWidgets('is round with nothing chosen, and only as wide as its words once a '

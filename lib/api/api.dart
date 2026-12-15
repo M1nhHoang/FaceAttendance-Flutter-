@@ -55,9 +55,11 @@
 ///   `/policies`, which are dated rather than global.
 library;
 
+import '../config/app_version.dart';
 import '../config/remembered_login.dart';
 import '../config/server_config.dart';
 import 'api_client.dart';
+import 'endpoints/app_endpoints.dart';
 import 'endpoints/attendance_endpoints.dart';
 import 'endpoints/auth_endpoints.dart';
 import 'endpoints/device_endpoints.dart';
@@ -91,6 +93,7 @@ class Api {
 
   static final ApiClient client = ApiClient.instance;
 
+  static final AppEndpoints app = AppEndpoints(client);
   static final AuthEndpoints auth = AuthEndpoints(client);
   static final EmployeeEndpoints employees = EmployeeEndpoints(client);
   static final AttendanceEndpoints attendance = AttendanceEndpoints(client);
@@ -104,9 +107,15 @@ class Api {
   /// Call once before the first frame. [onSignedOut] fires whenever any request
   /// gets a 401 -- the token expired, or the account was deactivated while the app
   /// was open -- and is the single place the app has to handle that, instead of
-  /// every screen inspecting a status code.
-  static Future<void> bootstrap({void Function()? onSignedOut}) async {
+  /// every screen inspecting a status code. [onUpgradeRequired] is the same for a
+  /// 426: this version is older than the server's minimum.
+  static Future<void> bootstrap({
+    void Function()? onSignedOut,
+    void Function()? onUpgradeRequired,
+  }) async {
     await Future.wait([
+      // Before the first request: every request carries the version.
+      AppVersion.load(),
       Session.instance.restore(),
       StationConfig.instance.restore(),
       // Before anything else reads it: `AppConfig.serverUrl` is resolved
@@ -126,6 +135,7 @@ class Api {
       Session.instance.clear();
       onSignedOut?.call();
     };
+    client.onUpgradeRequired = onUpgradeRequired;
   }
 
   /// Whether a session is stored. Not proof it is still valid -- the account may

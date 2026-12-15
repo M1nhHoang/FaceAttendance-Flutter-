@@ -57,7 +57,7 @@ TimeCheck _check(
   String? location,
   bool? outside,
   int? distance,
-  bool? off,
+  bool? noLocation,
 }) => TimeCheck.fromJson({
   'id': id,
   'logged_at': loggedAt,
@@ -73,7 +73,7 @@ TimeCheck _check(
   'location_mocked': mocked,
   'outside': outside,
   'distance_m': distance,
-  'location_off': off,
+  'no_location': noLocation,
 });
 
 /// 19/11: in at 07:52, out at 17:35, closed, nothing wrong with it.
@@ -392,31 +392,35 @@ void main() {
         greaterThanOrEqualTo(tester.getRect(find.text('16.03491, 108.22134')).bottom),
       );
       expect(distance.bottom, lessThanOrEqualTo(tester.getRect(_link()).top));
-      expect(find.text('Tắt định vị'), findsNothing);
+      expect(find.text('Không có vị trí'), findsNothing);
     });
 
-    testWidgets('a check sent with location off says so, under "Chưa có vị trí"', (
+    testWidgets('a check sent without a position says so in its tag alone', (
       tester,
     ) async {
       await _show(
         tester,
         style: DayDetailStyle.phone,
         checks: [
-          _check(908, '2026-11-19T07:52:10', source: 'mobile', off: true),
+          _check(908, '2026-11-19T07:52:10', source: 'mobile', noLocation: true),
           _twoChecks.last,
         ],
       );
 
-      expect(find.text('Tắt định vị'), findsOneWidget);
+      expect(find.text('Không có vị trí'), findsOneWidget);
+      expect(find.text('Tắt định vị'), findsNothing);
       expect(find.text('Ngoài phạm vi'), findsNothing);
+      // The tagged arrival leaves out the amber "Chưa có vị trí", which would
+      // say the same thing twice. The kiosk's departure has no place either and
+      // no tag, and keeps it: the one left is below the arrival's tag.
+      expect(find.text('Chưa có vị trí'), findsOneWidget);
       expect(
-        tester.getRect(find.text('Tắt định vị')).top,
-        // The arrival's line: the kiosk's departure has no place either.
-        greaterThanOrEqualTo(tester.getRect(find.text('Chưa có vị trí').first).bottom),
+        tester.getRect(find.text('Chưa có vị trí')).top,
+        greaterThan(tester.getRect(find.text('Không có vị trí')).bottom),
       );
     });
 
-    testWidgets('a check inside the office, or a weak signal, carries no label', (
+    testWidgets('a check inside the office, or one the server did not mark, carries no label', (
       tester,
     ) async {
       await _show(
@@ -432,12 +436,12 @@ void main() {
             outside: false,
             distance: 40,
           ),
-          _check(910, '2026-11-19T17:35:00', source: 'mobile', off: false),
+          _check(910, '2026-11-19T17:35:00', source: 'mobile', noLocation: false),
         ],
       );
 
       expect(find.text('Ngoài phạm vi'), findsNothing);
-      expect(find.text('Tắt định vị'), findsNothing);
+      expect(find.text('Không có vị trí'), findsNothing);
       expect(find.textContaining('Cách văn phòng'), findsNothing);
     });
 

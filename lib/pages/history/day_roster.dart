@@ -116,8 +116,8 @@ enum DayFilter {
   /// A phone check made outside the group's office. The user's own label.
   outside('Ngoài phạm vi văn phòng'),
 
-  /// A phone check sent with location refused or switched off.
-  locationOff('Tắt định vị'),
+  /// A phone check sent without a position.
+  noLocation('Không có vị trí'),
 
   /// A day the server was told to excuse, whole or half.
   leave('Nghỉ phép'),
@@ -146,7 +146,7 @@ enum DayFilter {
             !facts.isExcused &&
             (facts.isAbsent || facts.absentShifts > 0),
       DayFilter.outside => facts.isOutside,
-      DayFilter.locationOff => facts.isLocationOff,
+      DayFilter.noLocation => facts.isNoLocation,
       DayFilter.leave => facts.isExcused,
       DayFilter.notChecked => !facts.hasRow && !facts.isDayOff,
     };

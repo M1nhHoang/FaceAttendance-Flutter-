@@ -198,7 +198,7 @@ class SheetDay {
     required this.credit,
     required this.dayOff,
     this.outside = false,
-    this.locationOff = false,
+    this.noLocation = false,
     this.locationNote = '',
   });
 
@@ -210,7 +210,7 @@ class SheetDay {
     // app needs only whether there are any. Which check it was is in the day's
     // own list of checks.
     outside: json['outside'] != null,
-    locationOff: json['location_off'] != null,
+    noLocation: json['no_location'] != null,
     locationNote: asString(json['location_note']),
   );
 
@@ -230,11 +230,14 @@ class SheetDay {
   /// (`services/geofence.py`). Display only: it changes no score.
   final bool outside;
 
-  /// A phone check of the day was sent with location refused or switched off.
-  final bool locationOff;
+  /// A phone check of the day was sent without a position, in a group with an
+  /// office: "Không có vị trí".
+  final bool noLocation;
 
   /// The server's sentence about those checks, one line each: "Chấm công ngoài
-  /// phạm vi công ty", "Chấm công khi đã tắt định vị". Empty when neither.
+  /// phạm vi công ty", "Chấm công không có vị trí", or with the times of the
+  /// checks between the arrival and the departure, "Chấm công lúc 10:30, 14:10
+  /// không có vị trí". Empty when neither.
   final String locationNote;
 
   /// Half a day's credit: the page's "Nửa ngày công".

@@ -427,13 +427,13 @@ void main() {
   });
 
   group('where the phone checks were made: the web page corner, chips and words', () {
-    SheetDay marked(String date, {bool outside = false, bool off = false, String note = ''}) =>
+    SheetDay marked(String date, {bool outside = false, bool none = false, String note = ''}) =>
         SheetDay(
           date: DateTime.parse(date),
           credit: '1',
           dayOff: false,
           outside: outside,
-          locationOff: off,
+          noLocation: none,
           locationNote: note,
         );
 
@@ -444,22 +444,37 @@ void main() {
       );
       expect(day.hasPlaceMark, isTrue);
       expect(day.isOutside, isTrue);
-      expect(day.isLocationOff, isFalse);
+      expect(day.isNoLocation, isFalse);
       expect(day.chips, const [
         DayChip('Đi trễ 9 phút', DayChipTone.warn),
         DayChip('Ngoài phạm vi', DayChipTone.bad),
       ]);
     });
 
-    test('location switched off has its own chip, after the other', () {
+    test('a check without a position has its own chip, after the other', () {
       final day = _facts(
         _row('2026-11-04', first: '07:55', last: '17:31'),
-        sheet: marked('2026-11-04', outside: true, off: true),
+        sheet: marked('2026-11-04', outside: true, none: true),
       );
+      expect(day.hasPlaceMark, isTrue);
+      expect(day.isNoLocation, isTrue);
       expect(day.chips, const [
         DayChip('Ngoài phạm vi', DayChipTone.bad),
-        DayChip('Tắt định vị', DayChipTone.bad),
+        DayChip('Không có vị trí', DayChipTone.bad),
       ]);
+    });
+
+    test('a check without a position alone has the mark too', () {
+      final day = _facts(
+        _row('2026-11-06', first: '07:55', last: '17:31'),
+        sheet: marked('2026-11-06', none: true, note: 'Chấm công không có vị trí'),
+      );
+      expect(day.hasPlaceMark, isTrue);
+      expect(day.chips, const [DayChip('Không có vị trí', DayChipTone.bad)]);
+      expect(
+        day.semanticLabel,
+        'Ngày 6: vào 07:55, ra 17:31, chấm công không có vị trí',
+      );
     });
 
     test('a day with neither has no mark and no such chip', () {
@@ -479,14 +494,14 @@ void main() {
         sheet: marked(
           '2026-11-16',
           outside: true,
-          off: true,
-          note: 'Chấm công lúc 10:30, 14:10 ngoài phạm vi công ty\nChấm công khi đã tắt định vị',
+          none: true,
+          note: 'Chấm công lúc 10:30, 14:10 ngoài phạm vi công ty\nChấm công lúc 12:05 không có vị trí',
         ),
       );
       expect(
         day.semanticLabel,
         'Ngày 16: vào 07:52, ra 17:34, chấm công lúc 10:30, 14:10 ngoài phạm vi '
-        'công ty, chấm công khi đã tắt định vị',
+        'công ty, chấm công lúc 12:05 không có vị trí',
       );
     });
   });

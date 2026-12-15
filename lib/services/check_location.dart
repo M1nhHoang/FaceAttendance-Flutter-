@@ -27,9 +27,17 @@
 ///   [CheckLocation.reducedMaxAge] old, the platform's last-known one
 ///   included, and sends it with its real age.
 ///
-/// No fix at all is not an error. The check goes ahead without coordinates,
-/// which the server accepts; v1 refused to check without a position, which
-/// locked out anybody with GPS switched off.
+/// No fix is not an error. With location on, a check that gets no fix in time
+/// goes ahead without coordinates, which the server accepts.
+///
+/// Location switched on is required, though (decided 2026-12-10, phone and
+/// kiosk alike): a check is sent only while [CheckLocation.state] does not
+/// block it. That means a location permission (approximate is enough), the
+/// location service on, and on Android with Play services "Google Location
+/// Accuracy" on, which is what Play services' own settings dialog asks for when
+/// a stream starts. While any of them is missing the screen shows a panel that
+/// says which, with the one button that fixes it ([CheckLocation.resolve]), and
+/// sends nothing; the moment it is fixed the panel goes and checks go again.
 library;
 
 import 'dart:async';
@@ -83,19 +91,41 @@ class CheckFix {
       'age ${age.inMilliseconds} ms${mocked ? ', mocked' : ''})';
 }
 
-/// Why a check went without coordinates, or [ready] when it need not have.
+/// Whether location is ready for a check, and when it is not, what is missing:
+/// each blocking value is one panel on the check screens.
 enum CheckLocationState {
-  /// Not started yet.
+  /// Not read yet. Blocks nothing: the first reading follows at once, and a
+  /// check about to go without a position reads it itself.
   idle,
 
-  /// Permission granted and the location service on.
+  /// Permission granted, the location service on, nothing refused.
   ready,
 
-  /// The user has not granted location permission.
+  /// No location permission, and the system can still ask for it.
   denied,
 
-  /// The location service (GPS) is switched off.
+  /// Location permission refused for good (or restricted): only the app's
+  /// page in the system settings can give it now. iOS says this after one
+  /// refusal.
+  deniedForever,
+
+  /// The location service is switched off.
   serviceOff,
+
+  /// Android: the user refused Play services' location-settings dialog
+  /// ("Google Location Accuracy"). Remembered by this screen only, and shown
+  /// again only when the user taps the panel's button.
+  settingsRefused,
+
+  /// The platform could not say (a call failed or never answered). Blocks
+  /// nothing: a check is not stopped on a guess.
+  unknown;
+
+  /// Whether a check may not be sent in this state.
+  bool get blocksChecks => switch (this) {
+    denied || deniedForever || serviceOff || settingsRefused => true,
+    idle || ready || unknown => false,
+  };
 }
 
 /// What a check screen does about location permission when it opens.
@@ -153,7 +183,7 @@ Future<void> requestLocationPermissionIfNeeded({
   String seen;
   try {
     final geolocator = await source.checkPermission();
-    final handler = await Permission.locationWhenInUse.status;
+    final handler = await source.permissionStatus();
     action = locationPermissionAction(geolocator: geolocator, handler: handler);
     seen = 'geolocator ${geolocator.name}, permission_handler ${handler.name}';
   } catch (error) {
@@ -166,67 +196,78 @@ Future<void> requestLocationPermissionIfNeeded({
     case LocationPermissionAction.skipPermanentlyDenied:
       traceLocation('permission request skipped, permanently denied ($seen)');
     case LocationPermissionAction.request:
-      final answer = await Permission.locationWhenInUse.request();
+      final answer = await source.requestPermission();
       traceLocation('permission request answered: location $answer');
   }
 }
 
-/// Remembers, on this device, that the user refused the Play services
-/// location-settings dialog. See [CheckLocation.usesPlatformProvider].
-abstract class LocationRefusalStore {
-  Future<bool> load();
-  Future<void> save();
-}
+/// Where versions up to 1.0.5 saved that the user refused Play services'
+/// location-settings dialog. They then switched every later screen, for good,
+/// to the platform's own location provider, which never shows the dialog.
+///
+/// Reversed on 2026-12-10: "Google Location Accuracy" is now part of location
+/// being on, a refusal is remembered by one screen only, and nothing switches
+/// provider. The saved flag is not read by anything any more and is removed
+/// ([forgetLegacySettingsRefusal]).
+const String legacySettingsRefusalKey = 'location_settings_dialog_refused';
 
-/// [LocationRefusalStore] in SharedPreferences. Kept until the app's data is
-/// cleared: the user said no to that dialog, and it is not shown again.
-class SharedPreferencesRefusalStore implements LocationRefusalStore {
-  const SharedPreferencesRefusalStore();
-
-  static const String _key = 'location_settings_dialog_refused';
-
-  @override
-  Future<bool> load() async {
+/// Removes the flag of [legacySettingsRefusalKey] that an older version may
+/// have saved on this device. Called once at start; never throws.
+Future<void> forgetLegacySettingsRefusal() async {
+  try {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_key) ?? false;
-  }
-
-  @override
-  Future<void> save() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_key, true);
+    if (prefs.containsKey(legacySettingsRefusalKey)) {
+      await prefs.remove(legacySettingsRefusalKey);
+      traceLocation('saved settings refusal of an older version removed');
+    }
+  } catch (error) {
+    traceLocation('saved settings refusal not removed: $error');
   }
 }
 
 /// The platform calls [CheckLocation] makes, so tests can replace them.
 abstract class LocationSource {
+  /// Which platform this is. Only Android has Play services' settings dialog,
+  /// and the panels' words differ between Android and iOS.
+  TargetPlatform get platform;
+
   Future<bool> isServiceEnabled();
   Future<LocationPermission> checkPermission();
+
+  /// permission_handler's reading of location permission. Asked only to tell
+  /// a permission that can still be asked for from one refused for good,
+  /// which geolocator cannot on Android; see [locationPermissionAction].
+  Future<PermissionStatus> permissionStatus();
+
+  /// Shows the system's location permission dialog, where it still can.
+  Future<PermissionStatus> requestPermission();
+
+  /// Opens this app's page in the system settings.
+  Future<bool> openAppSettings();
+
+  /// Opens the system's location settings.
+  Future<bool> openLocationSettings();
 
   /// Whether the app holds only approximate (reduced accuracy) location:
   /// coarse without fine on Android 12+, "Precise Location" off on iOS 14+.
   /// False when it cannot be told.
   Future<bool> isReducedAccuracy();
 
-  /// Whether [forceLocationManager] means anything here: true on Android only.
-  bool get canForceLocationManager;
-
   /// Continuous high-accuracy updates for as long as the subscription lives.
-  /// With [forceLocationManager], on Android, from the platform's
-  /// LocationManager instead of Play services.
-  Stream<Position> positionStream({bool forceLocationManager = false});
+  ///
+  /// On Android with Play services, starting it runs Play services' settings
+  /// check, which shows the location-settings dialog when the settings need
+  /// changing ("Google Location Accuracy" off, or location off altogether); a
+  /// refusal arrives as a [LocationServiceDisabledException].
+  Stream<Position> positionStream();
 
-  /// One new high-accuracy fix, failing after [timeLimit]. See
-  /// [positionStream] for [forceLocationManager].
-  Future<Position> currentPosition(
-    Duration timeLimit, {
-    bool forceLocationManager = false,
-  });
+  /// One new high-accuracy fix, failing after [timeLimit]. Runs the same
+  /// settings check as [positionStream].
+  Future<Position> currentPosition(Duration timeLimit);
 
   /// The position the platform last had, without asking for a new one, or
-  /// null when it has none. Shows no dialog. See [positionStream] for
-  /// [forceLocationManager].
-  Future<Position?> lastKnownPosition({bool forceLocationManager = false});
+  /// null when it has none. Shows no dialog.
+  Future<Position?> lastKnownPosition();
 }
 
 /// [LocationSource] backed by geolocator.
@@ -234,10 +275,27 @@ class GeolocatorLocationSource implements LocationSource {
   const GeolocatorLocationSource();
 
   @override
+  TargetPlatform get platform => defaultTargetPlatform;
+
+  @override
   Future<bool> isServiceEnabled() => Geolocator.isLocationServiceEnabled();
 
   @override
   Future<LocationPermission> checkPermission() => Geolocator.checkPermission();
+
+  @override
+  Future<PermissionStatus> permissionStatus() =>
+      Permission.locationWhenInUse.status;
+
+  @override
+  Future<PermissionStatus> requestPermission() =>
+      Permission.locationWhenInUse.request();
+
+  @override
+  Future<bool> openAppSettings() => Geolocator.openAppSettings();
+
+  @override
+  Future<bool> openLocationSettings() => Geolocator.openLocationSettings();
 
   @override
   Future<bool> isReducedAccuracy() async {
@@ -249,57 +307,33 @@ class GeolocatorLocationSource implements LocationSource {
     }
   }
 
+  /// geolocator_android 5.2.1 (`FusedLocationClient.startPositionUpdates`)
+  /// runs Play services' `checkLocationSettings` first. RESOLUTION_REQUIRED
+  /// shows the dialog (`startResolutionForResult`), and a refusal comes back
+  /// as LOCATION_SERVICES_DISABLED; SETTINGS_CHANGE_UNAVAILABLE, or no Play
+  /// services at all (`LocationManagerClient`), just goes ahead, so such a
+  /// device is never held up by the dialog.
   @override
-  bool get canForceLocationManager =>
-      defaultTargetPlatform == TargetPlatform.android;
+  Stream<Position> positionStream() =>
+      Geolocator.getPositionStream(locationSettings: _settings());
 
   @override
-  Stream<Position> positionStream({bool forceLocationManager = false}) =>
-      Geolocator.getPositionStream(
-        locationSettings: _settings(forceLocationManager: forceLocationManager),
-      );
-
-  @override
-  Future<Position> currentPosition(
-    Duration timeLimit, {
-    bool forceLocationManager = false,
-  }) =>
+  Future<Position> currentPosition(Duration timeLimit) =>
       Geolocator.getCurrentPosition(
-        locationSettings: _settings(
-          timeLimit: timeLimit,
-          forceLocationManager: forceLocationManager,
-        ),
+        locationSettings: _settings(timeLimit: timeLimit),
       );
 
   /// geolocator_android 5.2.1 answers this with Play services'
-  /// `getLastLocation()`, or with `LocationManager.getLastKnownLocation()` on
-  /// every enabled provider when [forceLocationManager] is set. Neither runs
-  /// the location-settings check, so this cannot show the "Google Location
-  /// Accuracy" dialog.
+  /// `getLastLocation()`, which does not run the location-settings check, so
+  /// this cannot show the "Google Location Accuracy" dialog.
   @override
-  Future<Position?> lastKnownPosition({bool forceLocationManager = false}) =>
-      Geolocator.getLastKnownPosition(
-        forceAndroidLocationManager: forceLocationManager,
-      );
+  Future<Position?> lastKnownPosition() => Geolocator.getLastKnownPosition();
 
   /// High accuracy and no distance filter. The filter must stay at zero: a
   /// kiosk does not move, and with a filter it would stop receiving fixes, so
   /// the last one would age past [CheckLocation.maxAge] and every check would
   /// go without coordinates.
-  ///
-  /// [forceLocationManager] (Android only) makes geolocator_android 5.2.1 use
-  /// its `LocationManagerClient` instead of `FusedLocationClient`. That client
-  /// never runs the Play services location-settings check, so it cannot show
-  /// the "Google Location Accuracy" dialog; it only fails when no provider is
-  /// enabled at all. Its provider (`LocationManagerClient.determineProvider`):
-  /// on API 31 and up the platform's own `fused` provider when it is enabled;
-  /// below API 31, `gps`, then `network` when GPS is off. A GPS-only provider
-  /// often gets no fix indoors; the check then goes without coordinates, which
-  /// is accepted.
-  static LocationSettings _settings({
-    Duration? timeLimit,
-    bool forceLocationManager = false,
-  }) {
+  static LocationSettings _settings({Duration? timeLimit}) {
     if (defaultTargetPlatform == TargetPlatform.android) {
       return AndroidSettings(
         accuracy: LocationAccuracy.high,
@@ -308,7 +342,6 @@ class GeolocatorLocationSource implements LocationSource {
         // without asking the receiver for every fix it can produce.
         intervalDuration: const Duration(seconds: 2),
         timeLimit: timeLimit,
-        forceLocationManager: forceLocationManager,
       );
     }
     if (defaultTargetPlatform == TargetPlatform.iOS ||
@@ -361,12 +394,45 @@ class _Received {
   final Duration ageOnArrival;
 }
 
-/// Follows the position while a check screen is open and picks the fix a
-/// check may use. One instance per screen.
+/// A tap on the panel's button that asks Play services to change the location
+/// settings ([CheckLocation.resolve]): a new stream, whose settings check shows
+/// Google's dialog when the settings need changing.
+class _SettingsAttempt {
+  _SettingsAttempt(this.kind);
+
+  /// What the panel showed when the button was tapped: [CheckLocationState.serviceOff]
+  /// or [CheckLocationState.settingsRefused]. The panel keeps showing it, with
+  /// the button busy, until the attempt has an answer.
+  final CheckLocationState kind;
+
+  /// The app went inactive during the attempt: a dialog is, or was, in front.
+  bool sawDialog = false;
+
+  /// The attempt's stream reported an error; [CheckLocation._noteFailure] has
+  /// the last word on what it meant.
+  bool failed = false;
+
+  /// Runs after the app came back from the dialog; see [CheckLocation.attemptGrace].
+  Timer? grace;
+
+  /// Runs from the tap; see [CheckLocation.attemptLimit].
+  Timer? limit;
+
+  void cancelTimers() {
+    grace?.cancel();
+    limit?.cancel();
+  }
+}
+
+/// Follows the position while a check screen is open, picks the fix a check
+/// may use, and says whether location is ready for a check at all. One
+/// instance per screen.
 ///
 /// Call [start] once permissions have been asked for, [pause] and [resume]
 /// when the app goes to the background and comes back, and [dispose] when the
-/// screen closes. At the moment of a check call [fixForCheck].
+/// screen closes. At the moment of a check call [fixForCheck], and when it
+/// comes back without a fix, [blockedWithoutFix]. The screen shows a panel
+/// while [blocksChecks], with a button that calls [resolve].
 ///
 /// **How the age is measured.** Entirely on this device: the fix's timestamp
 /// is compared with the device's wall clock once, when the fix arrives, and
@@ -385,16 +451,16 @@ class CheckLocation {
     this.reducedWait = const Duration(seconds: 4),
     this.reducedMaxAge = const Duration(minutes: 10),
     this.failureSettle = const Duration(seconds: 2),
+    this.attemptGrace = const Duration(seconds: 1),
+    this.attemptLimit = const Duration(seconds: 6),
     this.checkLimit,
     this.onFix,
-    LocationRefusalStore? refusalStore,
+    this.onStateChanged,
   }) : _source = source ?? const GeolocatorLocationSource(),
-       _clock = clock ?? SystemCheckClock(),
-       _refusalStore = refusalStore ?? const SharedPreferencesRefusalStore();
+       _clock = clock ?? SystemCheckClock();
 
   final LocationSource _source;
   final CheckClock _clock;
-  final LocationRefusalStore _refusalStore;
 
   /// The oldest fix a check may use.
   final Duration maxAge;
@@ -432,10 +498,24 @@ class CheckLocation {
   /// whether the location service is on. When the user (or a kiosk's
   /// installer) switches location off, the stream reports the error at once
   /// while the platform still answers "on" for a moment; read straight away,
-  /// that is taken for a refused settings dialog, and the refusal is kept for
-  /// the whole life of the screen -- which on a kiosk is days. Waited out, a
-  /// real switch-off reads as off and the next check starts again.
+  /// that is taken for a refused settings dialog, and the screen would show
+  /// "Google Location Accuracy" instead of "location off" -- and keep it, since
+  /// a refusal is only asked about again when the user taps. Waited out, a
+  /// real switch-off reads as off.
   final Duration failureSettle;
+
+  /// After the app comes back from Play services' dialog, how long to wait for
+  /// a refusal before the panel's request counts as accepted. A refusal is
+  /// delivered before the app is resumed (`onActivityResult` runs before
+  /// `onResume`), so this is only a margin; a fix arriving ends it sooner.
+  final Duration attemptGrace;
+
+  /// How long a request from the panel's button waits for anything at all --
+  /// a dialog, an error, a fix -- before deciding without one: no dialog and
+  /// no error means the settings were fine after all. On Android with location
+  /// switched off and no dialog possible (no Play services), it opens the
+  /// system's location settings instead.
+  final Duration attemptLimit;
 
   /// The longest [fixForCheck] may take altogether, whatever the platform
   /// calls underneath do. Defaults to [maxWait] plus two seconds. When it runs
@@ -446,8 +526,34 @@ class CheckLocation {
   /// screens use it to look up the address they show.
   final void Function(CheckFix fix)? onFix;
 
-  CheckLocationState _state = CheckLocationState.idle;
-  CheckLocationState get state => _state;
+  /// Called whenever [state] or [isResolving] changes, so the screen can show
+  /// or take away its panel. Never called after [dispose].
+  final void Function()? onStateChanged;
+
+  /// What the platform said when it was last asked: permission, the switch.
+  CheckLocationState _platform = CheckLocationState.idle;
+
+  /// Whether location is ready for a check, and what is missing when it is not.
+  ///
+  /// The platform's own answer first (permission, then the switch); with both
+  /// fine, [CheckLocationState.settingsRefused] after a refusal of Play
+  /// services' dialog. While a request from the panel's button is under way the
+  /// panel keeps what it showed when it was tapped.
+  CheckLocationState get state {
+    final attempt = _attempt;
+    if (attempt != null) return attempt.kind;
+    if (_platform == CheckLocationState.ready && _refused) {
+      return CheckLocationState.settingsRefused;
+    }
+    return _platform;
+  }
+
+  /// The panel's button is at work: the permission dialog is up, or a request
+  /// to Play services has not been answered yet.
+  bool get isResolving => _attempt != null || _requestingPermission;
+
+  /// Whether the screen must not send a check now.
+  bool get blocksChecks => isResolving || state.blocksChecks;
 
   /// The app holds only approximate location, as of the last [_refreshState].
   /// No fix of [maxAccuracy] metres can then ever arrive -- the platform
@@ -473,39 +579,38 @@ class CheckLocation {
   Duration get _keepFor =>
       _reduced && reducedMaxAge > maxAge ? reducedMaxAge : maxAge;
 
-  /// The user refused the Play services location-settings dialog (for example
-  /// "Google Location Accuracy") on this device, now or in an earlier session.
-  /// geolocator reports the refusal as [LocationServiceDisabledException] even
-  /// though the service is on.
+  /// The user refused Play services' location-settings dialog (for example
+  /// "Google Location Accuracy") on this screen. geolocator reports the
+  /// refusal as [LocationServiceDisabledException] even though the service is
+  /// on. Android only.
   ///
-  /// On Android the refusal switches this instance to the platform provider
-  /// ([usesPlatformProvider]) and is saved in [_refusalStore], so every later
-  /// instance starts there: the dialog is shown at most once per device.
+  /// Kept for the life of this instance and nowhere else: the next screen
+  /// starts clean and its first stream may show the dialog again. While it is
+  /// set, checks are blocked ([CheckLocationState.settingsRefused]), the
+  /// stream is not restarted and no one-off request is made, because each of
+  /// those would show the dialog again -- and its closing resumes the app,
+  /// which would restart the stream, in a loop. Only the panel's button
+  /// ([resolve]) shows it again.
   ///
-  /// Where there is no such provider to switch to, the refusal is kept for the
-  /// life of this instance instead, and while it is set the stream is not
-  /// restarted and no one-off request is made, because each of those would
-  /// show the dialog again -- and its closing resumes the app, which would
-  /// restart the stream, in a loop. See [_blockedByRefusal].
+  /// Versions up to 1.0.5 saved the refusal for good and switched to the
+  /// platform's own provider; see [legacySettingsRefusalKey].
   bool _refused = false;
   bool get isRefused => _refused;
 
-  /// Following and requests go through the platform's LocationManager
-  /// (`forceLocationManager`), which never shows the settings dialog. Set by a
-  /// refusal, or read from [_refusalStore] before the first stream or request.
-  bool _platformProvider = false;
-  bool get usesPlatformProvider => _platformProvider;
+  /// The request the panel's button made to Play services, while it has no
+  /// answer.
+  _SettingsAttempt? _attempt;
 
-  bool _refusalLoaded = false;
-  Future<void>? _refusalLoad;
+  /// The permission dialog asked for by the panel's button is up.
+  bool _requestingPermission = false;
 
-  /// A refusal stops all following and requests: only where there is no
-  /// platform provider to switch to.
-  bool get _blockedByRefusal => _refused && !_platformProvider;
   Future<void>? _failureCheck;
   bool _paused = false;
   bool _disposed = false;
   Future<void>? _starting;
+
+  /// What [onStateChanged] was last called for.
+  (CheckLocationState, bool)? _announced;
 
   /// When the current stream was subscribed, on the monotonic clock, and what
   /// it has delivered since. Reset on every (re)start. They tell a stream that
@@ -520,6 +625,7 @@ class CheckLocation {
   set appInactive(bool value) {
     if (value == _appInactive) return;
     _appInactive = value;
+    if (value) _attempt?.sawDialog = true;
     traceLocation(
       value
           ? 'app inactive: a system dialog may be showing'
@@ -540,73 +646,63 @@ class CheckLocation {
   /// Whether a position stream is currently subscribed.
   bool get isFollowing => _subscription != null;
 
-  /// Begin following the position. Safe to call again; a call while one is in
-  /// flight joins it.
+  bool get _isAndroid => _source.platform == TargetPlatform.android;
+
+  /// Tells the screen when what it shows has changed.
+  void _changed() {
+    if (_disposed) return;
+    final now = (state, isResolving);
+    if (now == _announced) return;
+    _announced = now;
+    traceLocation(
+      'state ${now.$1.name}${now.$2 ? ', the panel button at work' : ''}',
+    );
+    onStateChanged?.call();
+  }
+
+  /// Begin following the position, after reading permission and the switch
+  /// again. Safe to call again; a call while one is in flight joins it.
   ///
   /// Does not ask for permission. Both screens ask through
   /// [requestLocationPermissionIfNeeded] before this runs, and asking a second
   /// time straight after a refusal only puts the same dialog in front of the
-  /// user again.
+  /// user again; the panel's button asks ([resolve]).
   Future<void> start() {
     if (_disposed) return Future.value();
     _paused = false;
     return _starting ??= _start().whenComplete(() => _starting = null);
   }
 
-  /// Reads a refusal saved by an earlier instance, once, before this instance
-  /// first follows or requests: the first stream must already be the platform
-  /// one, or it would show the dialog again.
-  Future<void> _loadRefusal() async {
-    if (_refusalLoaded) return;
-    await (_refusalLoad ??= () async {
-      bool saved;
-      try {
-        saved = await _refusalStore.load();
-      } catch (error) {
-        traceLocation('saved settings refusal unreadable: $error');
-        saved = false;
-      }
-      _refusalLoaded = true;
-      if (saved && !_refused) {
-        _refused = true;
-        if (_source.canForceLocationManager) {
-          _platformProvider = true;
-          traceLocation(
-            'using platform location provider: the settings dialog was '
-            'refused earlier on this device',
-          );
-        }
-      }
-    }());
-  }
-
   Future<void> _start() async {
-    if (_subscription != null) return;
     // A failure being looked into may be the refusal; see [_noteFailure].
     await _failureCheck;
-    await _loadRefusal();
-    if (_blockedByRefusal) {
-      traceLocation('stream not started: location settings were refused');
-      return;
-    }
-    if (!await _refreshState()) {
-      traceLocation('stream not started: state ${_state.name}');
+    final canFollow = await _refreshState();
+    if (!canFollow) {
+      traceLocation('stream not started: state ${state.name}');
       return;
     }
     // The screen may have gone, or the app to the background, while the
-    // checks above were awaited.
-    if (_disposed || _paused || _subscription != null) return;
+    // checks above were awaited. A request from the panel's button owns the
+    // stream until it has an answer.
+    if (_disposed || _paused || _subscription != null || _attempt != null) {
+      return;
+    }
+    _subscribe();
+  }
+
+  void _subscribe() {
     _streamStartedAt = _clock.elapsed();
     _lastStreamFixAt = null;
-    final platform = _platformProvider;
-    _subscription = _source.positionStream(forceLocationManager: platform).listen(
+    _subscription = _source.positionStream().listen(
       _acceptFromStream,
       onError: (Object error) {
-        // Typically the location service switched off, or permission
-        // withdrawn in the settings. The next check or resume starts again.
+        // Typically the location service switched off, permission withdrawn
+        // in the settings, or Play services' dialog refused. The next check
+        // or resume starts again, unless it was the refusal.
         if (kDebugMode) print('location stream failed: $error');
         traceLocation('stream error, stopped: $error');
         _stopFollowing();
+        _attempt?.failed = true;
         _failureCheck = _noteFailure(error);
       },
       onDone: () {
@@ -615,55 +711,118 @@ class CheckLocation {
       },
       cancelOnError: true,
     );
-    traceLocation(
-      'stream started, state ${_state.name}, provider '
-      '${platform ? 'platform LocationManager (forceLocationManager)' : 'default (Play services fused where available)'}',
-    );
+    traceLocation('stream started, state ${state.name}');
+  }
+
+  /// Reads permission and the switch again, as a screen does when the kiosk's
+  /// timer asks; follows when that has become possible and the screen is not
+  /// paused. After a refusal of Play services' dialog it starts nothing, so it
+  /// can never show that dialog by itself.
+  Future<void> refresh() async {
+    if (_disposed) return;
+    if (_paused) {
+      await _refreshState();
+      return;
+    }
+    await start();
   }
 
   /// Re-reads permission and the service switch into [state]. True when a fix
-  /// can be had at all.
+  /// can be had at all: both fine and nothing refused.
   Future<bool> _refreshState() async {
     try {
       final permission = await _source.checkPermission();
       traceLocation('permission ${permission.name}');
       if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever ||
-          permission == LocationPermission.unableToDetermine) {
-        _state = CheckLocationState.denied;
-        return false;
+          permission == LocationPermission.deniedForever) {
+        _platform = await _deniedKind(permission);
+      } else if (permission == LocationPermission.unableToDetermine) {
+        _platform = CheckLocationState.unknown;
+      } else {
+        final serviceOn = await _source.isServiceEnabled();
+        traceLocation('location service ${serviceOn ? 'on' : 'off'}');
+        if (!serviceOn) {
+          _platform = CheckLocationState.serviceOff;
+        } else {
+          _reduced = await _source.isReducedAccuracy();
+          traceLocation(
+            'location accuracy permission ${_reduced ? 'reduced' : 'precise'}',
+          );
+          _platform = CheckLocationState.ready;
+        }
       }
-      final serviceOn = await _source.isServiceEnabled();
-      traceLocation('location service ${serviceOn ? 'on' : 'off'}');
-      if (!serviceOn) {
-        _state = CheckLocationState.serviceOff;
-        return false;
-      }
-      _reduced = await _source.isReducedAccuracy();
-      traceLocation(
-        'location accuracy permission ${_reduced ? 'reduced' : 'precise'}',
-      );
-      _state = CheckLocationState.ready;
-      return true;
     } catch (error) {
       if (kDebugMode) print('location state unknown: $error');
       traceLocation('location state unknown: $error');
-      _state = CheckLocationState.serviceOff;
+      _platform = CheckLocationState.unknown;
+    }
+    _changed();
+    return _platform == CheckLocationState.ready && !_refused;
+  }
+
+  /// Denied, or denied for good: geolocator says the second itself on iOS, and
+  /// on Android only permission_handler can tell them apart (see
+  /// [locationPermissionAction]). When it cannot, the system may still ask.
+  Future<CheckLocationState> _deniedKind(LocationPermission permission) async {
+    if (permission == LocationPermission.deniedForever) {
+      return CheckLocationState.deniedForever;
+    }
+    try {
+      final handler = await _source.permissionStatus();
+      if (handler.isPermanentlyDenied || handler.isRestricted) {
+        return CheckLocationState.deniedForever;
+      }
+    } catch (error) {
+      traceLocation('permission_handler status unknown: $error');
+    }
+    return CheckLocationState.denied;
+  }
+
+  /// For a check that is about to go without coordinates: whether it must not
+  /// go after all. Asks the platform afresh -- permission and the switch may
+  /// have changed since the screen last looked -- and waits for a failure that
+  /// is still being looked into, which may be a refusal of Play services'
+  /// dialog. True means the panel is up ([state] says why) and the check is
+  /// not sent; false means location is on and simply had no fix in time.
+  ///
+  /// A platform that does not answer cannot hold the check: after a few
+  /// seconds it goes, as it would have before.
+  Future<bool> blockedWithoutFix() async {
+    if (_disposed) return false;
+    Future<bool> recheck() async {
+      await _failureCheck;
+      await _refreshState();
+      return blocksChecks;
+    }
+
+    try {
+      final blocked = await recheck().timeout(
+        failureSettle + const Duration(seconds: 3),
+        onTimeout: () {
+          traceLocation('check: location state not read in time, sending');
+          return false;
+        },
+      );
+      if (blocked) {
+        traceLocation('check: not sent, location state ${state.name}');
+      }
+      return blocked;
+    } catch (error) {
+      traceLocation('check: location state unknown, sending: $error');
       return false;
     }
   }
 
   /// Why a check is going without a position, asked of the platform at the
   /// moment the check is sent: permission refused, location switched off, or
-  /// neither (location on, no fix in time).
+  /// neither (location on, no fix in time). The phone sends it as
+  /// `location_missing`; since [blockedWithoutFix] holds back a check in the
+  /// first two cases, what goes out is almost always "no_fix".
   ///
-  /// Read afresh rather than from [state]: a check can be sent from the
-  /// cooldown or after a refused settings dialog without [state] having been
-  /// read again, and the person may have changed either setting since. Null
-  /// when the platform cannot say ("unable to determine", or the call failed),
-  /// so that the server marks nobody on a guess.
+  /// Read afresh rather than from [state], and null when the platform cannot
+  /// say ("unable to determine", a failed call, or no answer in time).
   Future<LocationMissing?> missingReason() async {
-    try {
+    Future<LocationMissing?> ask() async {
       final permission = await _source.checkPermission();
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.deniedForever) {
@@ -672,10 +831,158 @@ class CheckLocation {
       if (permission == LocationPermission.unableToDetermine) return null;
       if (!await _source.isServiceEnabled()) return LocationMissing.off;
       return LocationMissing.noFix;
+    }
+
+    try {
+      return await ask().timeout(
+        const Duration(seconds: 3),
+        onTimeout: () => null,
+      );
     } catch (error) {
       traceLocation('reason for no position unknown: $error');
       return null;
     }
+  }
+
+  /// What the panel's button does, for what the panel shows:
+  ///
+  /// * [CheckLocationState.denied]: the system's permission dialog.
+  /// * [CheckLocationState.deniedForever]: this app's page in the system
+  ///   settings. Coming back resumes the screen, which reads it all again.
+  /// * [CheckLocationState.serviceOff] on Android: Play services' dialog,
+  ///   which switches location on in one tap, by starting a stream; where
+  ///   that dialog cannot be shown, the system's location settings.
+  /// * [CheckLocationState.settingsRefused]: Play services' dialog again, the
+  ///   only way it is ever shown again after a refusal.
+  ///
+  /// Anything else (iOS with location off has no button) reads the state again.
+  Future<void> resolve() async {
+    if (_disposed || isResolving) return;
+    final now = state;
+    traceLocation('panel button for ${now.name}');
+    switch (now) {
+      case CheckLocationState.denied:
+        await _requestPermission();
+      case CheckLocationState.deniedForever:
+        await _openAppSettings();
+      case CheckLocationState.serviceOff when _isAndroid:
+        _beginSettingsAttempt(CheckLocationState.serviceOff);
+      case CheckLocationState.settingsRefused:
+        _beginSettingsAttempt(CheckLocationState.settingsRefused);
+      default:
+        await refresh();
+    }
+  }
+
+  Future<void> _requestPermission() async {
+    _requestingPermission = true;
+    _changed();
+    try {
+      final answer = await _source.requestPermission();
+      traceLocation('permission request from the panel answered: $answer');
+    } catch (error) {
+      traceLocation('permission request from the panel failed: $error');
+    }
+    _requestingPermission = false;
+    if (_disposed) return;
+    _changed();
+    await refresh();
+  }
+
+  Future<void> _openAppSettings() async {
+    try {
+      await _source.openAppSettings();
+    } catch (error) {
+      traceLocation('app settings not opened: $error');
+    }
+  }
+
+  Future<void> _openLocationSettings() async {
+    try {
+      traceLocation('no settings dialog possible: opening location settings');
+      await _source.openLocationSettings();
+    } catch (error) {
+      traceLocation('location settings not opened: $error');
+    }
+  }
+
+  /// Starts a stream for its settings check, whatever the switch says: with
+  /// Play services that check is what shows the dialog. The panel stays as it
+  /// is, with its button busy, until the attempt has an answer:
+  ///
+  /// * a fix: accepted;
+  /// * an error: refused, or no dialog was possible ([_noteFailure] decides,
+  ///   then [_attemptFailed]);
+  /// * the app back from the dialog with no error after [attemptGrace]:
+  ///   accepted;
+  /// * nothing at all within [attemptLimit] ([_attemptTimedOut]).
+  void _beginSettingsAttempt(CheckLocationState kind) {
+    final attempt = _SettingsAttempt(kind);
+    _attempt = attempt;
+    _changed();
+    traceLocation('asking Play services to change the settings (${kind.name})');
+    _stopFollowing();
+    _subscribe();
+    attempt.limit = Timer(attemptLimit, () => _attemptTimedOut(attempt));
+  }
+
+  void _startGrace(_SettingsAttempt attempt) {
+    attempt.grace?.cancel();
+    attempt.grace = Timer(attemptGrace, () {
+      if (_attempt != attempt || attempt.failed) return;
+      traceLocation('settings dialog closed with no error: accepted');
+      _finishAttempt(attempt, accepted: true);
+    });
+  }
+
+  Future<void> _attemptTimedOut(_SettingsAttempt attempt) async {
+    // A dialog is, or was, up: its answer decides. An error: [_noteFailure]
+    // decides.
+    if (_attempt != attempt || attempt.sawDialog || attempt.failed) return;
+    if (attempt.kind == CheckLocationState.serviceOff) {
+      bool on;
+      try {
+        on = await _source.isServiceEnabled();
+      } catch (_) {
+        on = false;
+      }
+      if (_attempt != attempt) return;
+      if (!on) {
+        _finishAttempt(attempt, accepted: false);
+        if (!_paused) await _openLocationSettings();
+        return;
+      }
+    }
+    traceLocation('no settings dialog and no error: the settings are fine');
+    _finishAttempt(attempt, accepted: true);
+  }
+
+  /// The attempt's stream failed and [_noteFailure] has said what it meant.
+  void _attemptFailed(_SettingsAttempt attempt) {
+    if (_attempt != attempt) return;
+    // No dialog could be shown (no Play services, or settings it cannot
+    // change): the system's own page is the way to switch location on.
+    final openSettings =
+        attempt.kind == CheckLocationState.serviceOff &&
+        !attempt.sawDialog &&
+        !_paused &&
+        _platform == CheckLocationState.serviceOff;
+    _finishAttempt(attempt, accepted: false);
+    if (openSettings) unawaited(_openLocationSettings());
+  }
+
+  void _finishAttempt(_SettingsAttempt attempt, {required bool accepted}) {
+    if (_attempt != attempt) return;
+    attempt.cancelTimers();
+    _attempt = null;
+    if (accepted) _refused = false;
+    traceLocation(
+      'settings request ${accepted ? 'accepted' : 'not accepted'} '
+      '(${attempt.kind.name})',
+    );
+    _changed();
+    // The switch may have changed with the dialog's answer.
+    if (!_disposed) unawaited(_refreshState());
   }
 
   /// Stop following, for a screen that has gone to the background, and forget
@@ -691,15 +998,14 @@ class CheckLocation {
   /// it and the user's answer reaches nobody -- a refusal is lost, and the
   /// [resume] that follows starts a new stream, which shows the dialog again.
   /// Kept, it hears the answer. If it delivers while paused it is stopped then
-  /// and the fix is dropped; see [_acceptFromStream]. A platform-provider
-  /// stream has no settings check, so it is stopped like any other.
+  /// and the fix is dropped; see [_acceptFromStream].
   void pause() {
     _paused = true;
     _latest = null;
     _recent.clear();
-    if (_subscription != null &&
-        _lastStreamFixAt == null &&
-        !_platformProvider) {
+    // Coming back from the dialog is what the grace waits for, and this is not it.
+    _attempt?.grace?.cancel();
+    if (_subscription != null && _lastStreamFixAt == null) {
       traceLocation(
         'paused, fixes forgotten, silent stream kept: a settings check may '
         'be pending',
@@ -710,15 +1016,21 @@ class CheckLocation {
     _stopFollowing();
   }
 
-  /// Follow again after [pause].
+  /// Follow again after [pause], reading permission and the switch again: the
+  /// user may have changed them while away.
   Future<void> resume() {
     traceLocation('resumed');
+    final attempt = _attempt;
+    // Back from the dialog a request from the panel's button showed.
+    if (attempt != null && attempt.sawDialog) _startGrace(attempt);
     return start();
   }
 
   void dispose() {
     _disposed = true;
     traceLocation('disposed');
+    _attempt?.cancelTimers();
+    _attempt = null;
     _stopFollowing();
     for (final waiter in _waiters) {
       if (!waiter.isCompleted) waiter.complete(null);
@@ -735,64 +1047,49 @@ class CheckLocation {
     _subscription = null;
   }
 
-  /// Looks at a failed stream or request. A [LocationServiceDisabledException]
-  /// while the service still reports on is the user refusing the platform's
-  /// settings dialog, which is remembered in [_refused]. With the service
-  /// really off it is only that, and the next check or resume tries again.
+  /// Looks at a failed stream or request, then reads the state again so the
+  /// panel says what is now missing.
   ///
-  /// On Android the refusal moves this instance to the platform provider at
-  /// once and saves it for every later one; see [_refused].
+  /// A [LocationServiceDisabledException] while the service still reports on
+  /// is, on Android, the user refusing Play services' settings dialog, which is
+  /// remembered in [_refused] for this screen. With the service really off it
+  /// is only that, and the panel says so. The service is asked only after
+  /// [failureSettle]: see there.
   Future<void> _noteFailure(Object error) async {
-    if (error is! LocationServiceDisabledException || _disposed || _refused) {
-      return;
-    }
-    bool serviceOn;
-    try {
-      await Future<void>.delayed(failureSettle);
+    if (_disposed) return;
+    final attempt = _attempt;
+    // Location was off when the panel's button asked for it: whatever the
+    // error, there is no refusal of the accuracy setting to tell apart.
+    final switchingOn = attempt?.kind == CheckLocationState.serviceOff;
+    if (error is LocationServiceDisabledException && !_refused && !switchingOn) {
+      bool? serviceOn;
+      try {
+        await Future<void>.delayed(failureSettle);
+        if (_disposed) return;
+        serviceOn = await _source.isServiceEnabled();
+      } catch (_) {
+        serviceOn = null;
+      }
       if (_disposed) return;
-      serviceOn = await _source.isServiceEnabled();
-    } catch (_) {
-      return;
+      if (serviceOn == true && _isAndroid && !_refused) {
+        _refused = true;
+        traceLocation(
+          'location settings dialog refused, remembered for this screen: no '
+          'more stream starts or requests until the panel button is tapped',
+        );
+        // A check that is waiting should not keep waiting for a fix that
+        // cannot come.
+        for (final waiter in List.of(_waiters)) {
+          if (!waiter.isCompleted) waiter.complete(null);
+        }
+        for (final waiter in List.of(_firstFixWaiters)) {
+          if (!waiter.isCompleted) waiter.complete();
+        }
+      }
     }
-    if (!serviceOn || _disposed || _refused) return;
-    _refused = true;
-
-    if (_source.canForceLocationManager) {
-      _platformProvider = true;
-      traceLocation(
-        'location settings dialog refused: using platform location provider',
-      );
-      unawaited(
-        _refusalStore
-            .save()
-            .then((_) => traceLocation('settings refusal persisted'))
-            .catchError(
-              (Object error) =>
-                  traceLocation('settings refusal not persisted: $error'),
-            ),
-      );
-      // Follow through the platform provider at once, so the check that met
-      // the dialog can still get a fix within its wait. A running stream is
-      // the Play services one (a refused one-off request leaves it running),
-      // and it goes. Not while the screen is away: [resume] starts it then.
-      // Waiting checks keep waiting; the new stream may answer them.
-      _stopFollowing();
-      if (!_paused) unawaited(start());
-      return;
-    }
-
-    traceLocation(
-      'location settings dialog refused, remembered: no more stream starts '
-      'or requests from this screen',
-    );
-    // A check that is waiting should not keep waiting for a fix that cannot
-    // come.
-    for (final waiter in List.of(_waiters)) {
-      if (!waiter.isCompleted) waiter.complete(null);
-    }
-    for (final waiter in List.of(_firstFixWaiters)) {
-      if (!waiter.isCompleted) waiter.complete();
-    }
+    if (_disposed) return;
+    await _refreshState();
+    if (attempt != null && attempt.failed) _attemptFailed(attempt);
   }
 
   /// The newest fix the stream has delivered, whatever its quality.
@@ -906,12 +1203,11 @@ class CheckLocation {
       return fresh;
     }
     if (_disposed) return null;
-    // Before any request: a refusal saved earlier decides the provider.
-    await _loadRefusal();
-    if (_disposed) return null;
 
-    if (_blockedByRefusal) {
-      traceLocation('check: location settings were refused, no request');
+    // A request now would show Play services' dialog again, or interfere with
+    // the one the panel's button is waiting on.
+    if (_refused || _attempt != null) {
+      traceLocation('check: location settings refused or being asked, no request');
       return _fallback();
     }
 
@@ -931,22 +1227,21 @@ class CheckLocation {
     }
 
     // Permission or the switch may have changed since the screen opened.
-    if (!await _refreshState() || _disposed) {
-      traceLocation('check: no location, state ${_state.name}');
-      return null;
-    }
-    if (_blockedByRefusal) {
-      traceLocation('check: location settings were refused, no request');
+    final canFollow = await _refreshState();
+    if (_disposed) return null;
+    if (_refused || _attempt != null) {
+      traceLocation('check: location settings refused or being asked, no request');
       return _fallback();
+    }
+    if (!canFollow) {
+      traceLocation('check: no location, state ${state.name}');
+      return null;
     }
     // A stream started here, or only just started, is young: see
     // [_streamMayBeAskingUser].
     final startingNow = _subscription == null && !_paused;
     if (startingNow) unawaited(start());
-    // The platform provider never shows the settings dialog, so a request
-    // beside its young stream cannot queue a second one.
-    final holdOff =
-        !_platformProvider && (startingNow || _settingsDialogMayBeShowing);
+    final holdOff = startingNow || _settingsDialogMayBeShowing;
 
     if (_reduced) return _fixWhenReduced(onWaiting, holdOff);
 
@@ -966,15 +1261,13 @@ class CheckLocation {
     // and the request would queue a second dialog behind it.
     if (!holdOff && _oneOffWorthwhile) {
       unawaited(
-        _source
-            .currentPosition(maxWait, forceLocationManager: _platformProvider)
-            .then(_accept)
-            .catchError((
+        _source.currentPosition(maxWait).then(_accept).catchError((
           Object error,
         ) {
           if (kDebugMode) print('location request failed: $error');
           traceLocation('one-off request failed: $error');
-          return _noteFailure(error);
+          // Kept where [blockedWithoutFix] waits for it: it may be a refusal.
+          return _failureCheck = _noteFailure(error);
         }),
       );
     } else {
@@ -1080,9 +1373,7 @@ class CheckLocation {
   Future<void> _lastKnownOnce() async {
     Position? position;
     try {
-      position = await _source
-          .lastKnownPosition(forceLocationManager: _platformProvider)
-          .timeout(reducedWait);
+      position = await _source.lastKnownPosition().timeout(reducedWait);
     } catch (error) {
       traceLocation('last known position unavailable: $error');
       return;
@@ -1102,16 +1393,12 @@ class CheckLocation {
 
   Future<void> _requestFresh() async {
     try {
-      _accept(
-        await _source.currentPosition(
-          reducedWait,
-          forceLocationManager: _platformProvider,
-        ),
-      );
+      _accept(await _source.currentPosition(reducedWait));
     } catch (error) {
       if (kDebugMode) print('location request failed: $error');
       traceLocation('one-off request failed: $error');
-      await _noteFailure(error);
+      // Kept where [blockedWithoutFix] waits for it: it may be a refusal.
+      await (_failureCheck = _noteFailure(error));
       // Not answering is what the cooldown is for: the next checks use what
       // there is at once instead of each waiting for the request to give up.
       _lastWaitFailedAt = _clock.elapsed();
@@ -1128,12 +1415,9 @@ class CheckLocation {
   /// check is pending queues a SECOND dialog behind it -- and each dialog sends
   /// the activity inactive and back, so the camera is torn down and started
   /// twice in quick succession. A young, silent stream is waited for instead.
-  ///
-  /// Never on the platform provider: it has no settings check to ask with.
   bool get _streamMayBeAskingUser {
     final startedAt = _streamStartedAt;
-    return !_platformProvider &&
-        _subscription != null &&
+    return _subscription != null &&
         startedAt != null &&
         _lastStreamFixAt == null &&
         _clock.elapsed() - startedAt < maxWait;
@@ -1142,11 +1426,8 @@ class CheckLocation {
   /// Whether a settings dialog may be in front of the user: the stream's check
   /// may be pending ([_streamMayBeAskingUser]), or the app is inactive, which
   /// is what a system dialog makes it -- however long ago the stream started.
-  ///
-  /// Never on the platform provider, which cannot show that dialog: a request
-  /// made while some other dialog has the app inactive asks the user nothing.
   bool get _settingsDialogMayBeShowing =>
-      !_platformProvider && (_streamMayBeAskingUser || _appInactive);
+      _streamMayBeAskingUser || _appInactive;
 
   /// Whether a one-off request is worth making alongside the stream: the stream
   /// is not running (paused, or stopped for good), or it has stalled -- silent
@@ -1204,6 +1485,10 @@ class CheckLocation {
       'age ${fix.age.inMilliseconds} ms mocked ${fix.mocked}';
 
   void _acceptFromStream(Position position) {
+    // A fix is the proof that the settings the panel's button asked for are
+    // in place.
+    final attempt = _attempt;
+    if (attempt != null) _finishAttempt(attempt, accepted: true);
     if (_paused) {
       // A stream kept through a pause (see [pause]) answered while the screen
       // is away: stop following rather than run the receiver in the

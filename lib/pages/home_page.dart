@@ -17,6 +17,7 @@ import '../utils/camera_input.dart';
 import '../utils/camera_lifecycle.dart';
 import '../widgets/az/az_live_clock.dart';
 import '../utils/route_observer.dart';
+import '../widgets/location_panel.dart';
 import '../widgets/widgets.dart';
 import 'station_setup_page.dart';
 
@@ -214,10 +215,48 @@ class _MyHomePageState extends State<MyHomePage>
   /// usually indoors and uploads for every person in the queue, so once a wait
   /// for a fix has come back empty it should not try again for a while; the
   /// stream keeps running and its next fresh fix is used as soon as it comes.
+  ///
+  /// It also says whether location is ready for a check at all, exactly as on
+  /// the employee screen: while it is not, a panel takes the hint's place and
+  /// no frame is sent.
   late final CheckLocation _location = CheckLocation(
     waitCooldown: const Duration(minutes: 5),
     onFix: _addressLookup.offer,
+    onStateChanged: _onLocationState,
   );
+
+  /// While the panel is up, location is read again this often. A kiosk is
+  /// unattended: whoever switches location on from the quick settings should
+  /// see the panel go without having to touch the app. It never shows Play
+  /// services' dialog by itself after a refusal ([CheckLocation.refresh]).
+  static const Duration _locationRecheckEvery = Duration(seconds: 5);
+  Timer? _locationRecheck;
+
+  /// The panel comes or goes, and the timer above with it. Brackets drawn
+  /// before a block would stay frozen on screen, since no frame is looked at
+  /// while it lasts.
+  void _onLocationState() {
+    if (!mounted) return;
+    final blocked = _location.blocksChecks;
+    setState(() {
+      if (blocked) {
+        _hasFaceDetected = false;
+        _facesDetected = [];
+      }
+    });
+    if (blocked) {
+      _locationRecheck ??= Timer.periodic(_locationRecheckEvery, (_) {
+        // Only while the kiosk is in front: a paused screen reads nothing.
+        final inFront =
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+        if (!mounted || _covered || !inFront) return;
+        unawaited(_location.refresh());
+      });
+    } else {
+      _locationRecheck?.cancel();
+      _locationRecheck = null;
+    }
+  }
 
   /// The address of the unit, looked up from the fixes above.
   late final CheckAddress _addressLookup = CheckAddress(
@@ -422,6 +461,7 @@ class _MyHomePageState extends State<MyHomePage>
 
     _faceDetector.close();
     _location.dispose();
+    _locationRecheck?.cancel();
     _addressLookup.close();
     _sweepTimer?.cancel();
     // Each card holds a decoded frame; the engine will not collect those for us.
@@ -520,6 +560,9 @@ class _MyHomePageState extends State<MyHomePage>
   Future<void> onCameraFrame(CameraImage image) async {
     if (!isCameraStreamActive) return;
     if (_isSending) return;
+    // Location is not ready: nothing may be sent, so nothing is looked for.
+    // The panel says why, and the preview keeps running behind it.
+    if (_location.blocksChecks) return;
 
     // Two throttles and a re-entrancy guard, and all three are load-bearing:
     // together they are the only thing between a doorway with somebody standing
@@ -550,6 +593,10 @@ class _MyHomePageState extends State<MyHomePage>
       final imageRotation = inputImage.metadata!.rotation;
 
       final faces = await _faceDetector.processImage(inputImage);
+      // Location may have stopped being ready while the detector ran. The
+      // panel is up then: this frame is neither shown nor sent, or its
+      // brackets would stay frozen on the face behind the panel.
+      if (_location.blocksChecks) return;
 
       final now = DateTime.now();
 
@@ -823,6 +870,13 @@ class _MyHomePageState extends State<MyHomePage>
       // empty the kiosk stops waiting for a while (see [_location]), so a unit
       // that cannot see the sky does not hold up every person in the queue.
       final fix = await _location.fixForCheck();
+      // Without a fix, location must still be on: asked again now, and with
+      // permission refused or location off the panel comes up and the frame
+      // is not sent. Location on and no fix in time: it goes without one.
+      if (fix == null && await _location.blockedWithoutFix()) {
+        traceLocation('kiosk check not sent: location ${_location.state.name}');
+        return;
+      }
       traceLocation('kiosk check sends: ${fix ?? 'no coordinates'}');
 
       final result = await Api.attendance.stationCheck(
@@ -963,6 +1017,11 @@ class _MyHomePageState extends State<MyHomePage>
       }
     } on ApiException catch (error) {
       if (!mounted) return;
+
+      // This version is too old for the server: the update dialog is already
+      // over the kiosk (`ApiClient.onUpgradeRequired`), and it is not a fault
+      // of the unit to count towards the red card.
+      if (error.isUpgradeRequired) return;
 
       // 401 invalid key, 403 unknown or disabled device, 503 station access not
       // configured on this server. All three are provisioning problems, not
@@ -1122,7 +1181,10 @@ class _MyHomePageState extends State<MyHomePage>
                 decoration: BoxDecoration(gradient: CameraInk.scrim),
               ),
 
-              if (_hasFaceDetected &&
+              // None while the location panel is up: nothing is being looked
+              // for, and a face marked as found would say otherwise.
+              if (!_location.blocksChecks &&
+                  _hasFaceDetected &&
                   _facesDetected.isNotEmpty &&
                   cameraController != null &&
                   cameraController!.value.isInitialized)
@@ -1160,7 +1222,11 @@ class _MyHomePageState extends State<MyHomePage>
                     // confirmation card a hundred points off the bottom of the
                     // screen and left it floating in the middle of the preview
                     // instead of sitting on the edge the design puts it on.
-                    if (!_showResult) _bottomChrome(isTablet),
+                    // The location panel is the exception: while it is up
+                    // nothing is recorded, and that must be readable even
+                    // under the last confirmations.
+                    if (!_showResult || _location.blocksChecks)
+                      _bottomChrome(isTablet),
                   ],
                 ),
               ),
@@ -1318,7 +1384,10 @@ class _MyHomePageState extends State<MyHomePage>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          IgnorePointer(child: _hintStrip(isTablet)),
+          // While location is not ready, what is missing and the button that
+          // fixes it, in the hint's place.
+          _locationPanel(isTablet) ??
+              IgnorePointer(child: _hintStrip(isTablet)),
           const SizedBox(height: AppSpace.md),
           // Long-press the device line to get back to provisioning.
           //
@@ -1335,6 +1404,20 @@ class _MyHomePageState extends State<MyHomePage>
           ),
         ],
       ),
+    );
+  }
+
+  /// What stops checks while location is not ready, with the button that fixes
+  /// it, or null when nothing does. The same panel as the employee screen's.
+  Widget? _locationPanel(bool isTablet) {
+    if (!_location.blocksChecks) return null;
+    final copy = locationPanelCopy(_location.state, defaultTargetPlatform);
+    if (copy == null) return null;
+    return LocationPanel(
+      copy: copy,
+      busy: _location.isResolving,
+      isTablet: isTablet,
+      onPressed: () => unawaited(_location.resolve()),
     );
   }
 

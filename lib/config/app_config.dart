@@ -41,7 +41,9 @@ abstract final class AppConfig {
   static String get apiRoot => serverUrl;
 
   static const String appName = 'AZ Vision';
-  static const String appVersion = '1.0.0';
+
+  // The version is not a constant here: it is read from the installed package
+  // at start. See `AppVersion`.
 
   /// True only in a debug build.
   static bool get isDebugMode {

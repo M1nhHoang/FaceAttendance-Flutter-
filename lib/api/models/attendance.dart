@@ -80,11 +80,12 @@ class TimeCheck {
   /// Shown only beside [outside] true: "Cách văn phòng 1.2 km".
   final int? distanceM;
 
-  /// The check was sent with no position because location was refused or
-  /// switched off on the phone, as the app reported it. Only an explicit true is
-  /// marked ("Tắt định vị"); a weak signal is false, and an older build or a
-  /// group with no office is null.
-  final bool? locationOff;
+  /// A phone check sent without a position, whatever the reason, in a group
+  /// with an office (`services/geofence.py`, `no_location`). Only an explicit
+  /// true is marked ("Không có vị trí"); false is a phone check with a
+  /// position, and null is a check that is not judged (a kiosk or manual one,
+  /// or a group with no office).
+  final bool? noLocation;
 
   const TimeCheck({
     required this.id,
@@ -105,7 +106,7 @@ class TimeCheck {
     this.createdByName,
     this.outside,
     this.distanceM,
-    this.locationOff,
+    this.noLocation,
   });
 
   factory TimeCheck.fromJson(Map<String, dynamic> json) => TimeCheck(
@@ -132,8 +133,9 @@ class TimeCheck {
     // Not `asBool`, for the reason given at [locationMocked].
     outside: json['outside'] is bool ? json['outside'] as bool : null,
     distanceM: asIntOrNull(json['distance_m']),
-    locationOff: json['location_off'] is bool
-        ? json['location_off'] as bool
+    // Not `asBool`, for the reason given at [locationMocked].
+    noLocation: json['no_location'] is bool
+        ? json['no_location'] as bool
         : null,
   );
 

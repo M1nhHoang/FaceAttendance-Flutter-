@@ -775,9 +775,9 @@ class _PersonLine extends StatelessWidget {
                                   tone: AzTagTone.red,
                                   compact: true,
                                 ),
-                              if (facts.isLocationOff)
+                              if (facts.isNoLocation)
                                 const AzTag(
-                                  'Tắt định vị',
+                                  'Không có vị trí',
                                   tone: AzTagTone.red,
                                   compact: true,
                                 ),

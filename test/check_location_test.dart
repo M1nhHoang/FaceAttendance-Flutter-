@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter_application_1/api/endpoints/attendance_endpoints.dart';
 import 'package:flutter_application_1/api/models/enums.dart' show LocationMissing;
+import 'package:flutter/foundation.dart';
 import 'package:flutter_application_1/services/check_location.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// The fix a check may use, chosen with a fake clock and fake positions.
 ///
@@ -16,7 +18,6 @@ void main() {
   group('choosing the fix for a check', () {
     late _FakeClock clock;
     late _FakeSource source;
-    late _FakeRefusalStore store;
     late List<CheckFix> offered;
     CheckLocation make({
       Duration maxWait = const Duration(milliseconds: 40),
@@ -31,13 +32,11 @@ void main() {
       checkLimit: checkLimit,
       failureSettle: failureSettle,
       onFix: offered.add,
-      refusalStore: store,
     );
 
     setUp(() {
       clock = _FakeClock();
       source = _FakeSource();
-      store = _FakeRefusalStore();
       offered = [];
     });
 
@@ -350,14 +349,15 @@ void main() {
       expect(source.streamsOpened, 0);
     });
 
-    test('permission denied forever is treated the same', () async {
+    test('permission denied for good is treated the same, and says so', () async {
       source.permission = LocationPermission.deniedForever;
       final location = make();
       await location.start();
       // A stream that has been running a while: not young.
       clock.advance(location.maxWait);
-      expect(location.state, CheckLocationState.denied);
+      expect(location.state, CheckLocationState.deniedForever);
       expect(await location.fixForCheck(), isNull);
+      expect(source.streamsOpened, 0);
     });
 
     test('location service off: no wait, no location; switched on later, '
@@ -626,9 +626,8 @@ void main() {
       });
     });
 
-    // Without a platform provider to switch to (anywhere but Android; the
-    // fake's default). On Android see the next group.
-    group('settings dialog refused, no provider to switch to', () {
+    // Android with Play services (the fake's default platform).
+    group('settings dialog refused', () {
       test('the stream error is remembered: resume does not restart the '
           'stream, and checks make no request', () async {
         final location = make(maxWait: const Duration(seconds: 2));
@@ -732,7 +731,8 @@ void main() {
         expect(source.currentRequests, 0);
       });
 
-      test('nothing is saved for later screens', () async {
+      test('nothing is saved on the device for later screens', () async {
+        SharedPreferences.setMockInitialValues({});
         final location = make();
         await location.start();
         clock.advance(location.maxWait);
@@ -740,187 +740,22 @@ void main() {
         await _settle();
         await _settle();
         expect(location.isRefused, isTrue);
-        expect(location.usesPlatformProvider, isFalse);
-        expect(store.saves, 0);
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getKeys(), isEmpty);
       });
-    });
 
-    group('settings dialog refused on Android: the platform provider', () {
-      setUp(() => source.canForceLocationManager = true);
-
-      test('a refusal switches this instance to the platform provider, saves '
-          'it, and follows through it at once', () async {
-        final location = make(maxWait: const Duration(seconds: 2));
+      test('the screen says so: checks are blocked until the button is tapped',
+          () async {
+        final location = make();
         await location.start();
         clock.advance(location.maxWait);
-        expect(source.streamForced, [false]);
-
+        expect(location.state, CheckLocationState.ready);
+        expect(location.blocksChecks, isFalse);
         source.fail(const LocationServiceDisabledException());
+        await _until(() => location.isRefused);
         await _settle();
-        await _settle();
-        await _settle();
-        expect(location.isRefused, isTrue);
-        expect(location.usesPlatformProvider, isTrue);
-        expect(store.saved, isTrue);
-        expect(store.saves, 1);
-        expect(source.streamForced, [false, true]);
-        expect(location.isFollowing, isTrue);
-
-        // The dialog closing resumes the app: no fused stream again.
-        location.pause();
-        await location.resume();
-        expect(source.streamForced, [false, true, true]);
-
-        source.emit(_position(clock, accuracy: 8));
-        await _settle();
-        final fix = await location.fixForCheck();
-        expect(fix!.accuracy, 8);
-        expect(source.requestForced.every((forced) => forced), isTrue);
-      });
-
-      test('the check that met the dialog still gets a fix from the platform '
-          'provider within its wait', () async {
-        final location = make(maxWait: const Duration(seconds: 3));
-        await location.start();
-        // The stream is young: its settings check is the dialog.
-        final pending = location.fixForCheck();
-        await _settle();
-        source.fail(const LocationServiceDisabledException());
-        await _settle();
-        await _settle();
-        await _settle();
-        expect(source.streamForced.last, isTrue);
-
-        source.emit(_position(clock, accuracy: 6));
-        final fix = await pending;
-        expect(fix, isNotNull);
-        expect(fix!.accuracy, 6);
-        expect(source.requestForced, isNot(contains(false)));
-      });
-
-      test('a refusal by the one-off request switches too, and the fused '
-          'stream goes', () async {
-        final location = make(maxWait: const Duration(seconds: 2));
-        await location.start();
-        clock.advance(location.maxWait);
-        source.nextCurrent = () async =>
-            throw const LocationServiceDisabledException();
-        final pending = location.fixForCheck();
-        await _settle();
-        await _settle();
-        await _settle();
-        expect(location.usesPlatformProvider, isTrue);
-        expect(source.streamForced, [false, true]);
-        source.emit(_position(clock, accuracy: 9));
-        expect((await pending)!.accuracy, 9);
-      });
-
-      test('a new instance with the saved refusal starts on the platform '
-          'provider and never on the fused one', () async {
-        store.saved = true;
-        final location = make(maxWait: const Duration(seconds: 2));
-        await location.start();
-        expect(location.usesPlatformProvider, isTrue);
-        expect(location.isRefused, isTrue);
-        expect(source.streamForced, [true]);
-
-        // A stale fix: a request is made, through the platform provider.
-        clock.advance(location.maxWait);
-        source.nextCurrent = () async => _position(clock, accuracy: 7);
-        final fix = await location.fixForCheck();
-        expect(fix!.accuracy, 7);
-        expect(source.currentRequests, 1);
-        expect(source.requestForced, [true]);
-        expect(store.saves, 0, reason: 'already saved');
-      });
-
-      test('a check before any start also uses the saved refusal', () async {
-        store.saved = true;
-        final location = make(maxWait: const Duration(seconds: 2));
-        source.nextCurrent = () async => _position(clock, accuracy: 7);
-        final pending = location.fixForCheck();
-        await _settle();
-        await _settle();
-        source.emit(_position(clock, accuracy: 5));
-        expect(await pending, isNotNull);
-        expect(source.streamForced, [true]);
-        expect(source.requestForced, isNot(contains(false)));
-      });
-
-      test('switching location off is not saved as a refusal', () async {
-        final location = make(failureSettle: const Duration(milliseconds: 50));
-        await location.start();
-        source.fail(const LocationServiceDisabledException());
-        await _settle();
-        source.serviceOn = false;
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-        expect(location.isRefused, isFalse);
-        expect(location.usesPlatformProvider, isFalse);
-        expect(store.saved, isFalse);
-
-        // Switched on again: the next stream is the default one.
-        source.serviceOn = true;
-        await location.start();
-        expect(source.streamForced, [false, false]);
-      });
-
-      group('the check rules still hold on the platform provider', () {
-        setUp(() => store.saved = true);
-
-        test('a fresh, accurate fix is used at once', () async {
-          final location = make();
-          await location.start();
-          source.emit(_position(clock, accuracy: 12));
-          await _settle();
-          clock.advance(const Duration(seconds: 3));
-          final fix = await location.fixForCheck();
-          expect(fix!.age, const Duration(seconds: 3));
-          expect(source.currentRequests, 0);
-        });
-
-        test('a fix older than 15 s is not used', () async {
-          final location = make();
-          await location.start();
-          source.emit(_position(clock, accuracy: 5));
-          await _settle();
-          clock.advance(const Duration(seconds: 16));
-          expect(location.freshFix(), isNull);
-          expect(location.bestRecentFix(), isNull);
-          expect(await location.fixForCheck(), isNull);
-        });
-
-        test('a fix worse than 50 m is waited past, then sent with its real '
-            'accuracy, and the cooldown spares the next wait', () async {
-          final location = make(maxWait: const Duration(milliseconds: 60));
-          await location.start();
-          source.emit(_position(clock, accuracy: 120));
-          await _settle();
-          var waited = false;
-          final fix = await location.fixForCheck(onWaiting: () => waited = true);
-          expect(waited, isTrue);
-          expect(fix!.accuracy, 120);
-
-          waited = false;
-          final again = await location.fixForCheck(
-            onWaiting: () => waited = true,
-          );
-          expect(waited, isFalse, reason: 'the cooldown is running');
-          expect(again!.accuracy, 120);
-          expect(source.requestForced, isNot(contains(false)));
-        });
-
-        test('approximate permission: one request at once, no wait for an '
-            'accurate fix', () async {
-          source.reduced = true;
-          final location = make(maxWait: const Duration(seconds: 5));
-          await location.start();
-          source.nextCurrent = () async => _position(clock, accuracy: 1800);
-          final watch = Stopwatch()..start();
-          final fix = await location.fixForCheck();
-          expect(watch.elapsedMilliseconds, lessThan(500));
-          expect(fix!.accuracy, 1800);
-          expect(source.requestForced, [true]);
-        });
+        expect(location.state, CheckLocationState.settingsRefused);
+        expect(location.blocksChecks, isTrue);
       });
     });
 
@@ -1548,27 +1383,6 @@ void main() {
         expect(source.lastKnownLookups, 0);
       });
 
-      test('after a refusal the lookup goes through the platform provider',
-          () async {
-        source.canForceLocationManager = true;
-        store.saved = true;
-        source.reduced = true;
-        final location = make();
-        await location.start();
-        // A stream that has been running a while: not young.
-        clock.advance(location.maxWait);
-        source.nextCurrent = () async => throw TimeoutException('none');
-        source.nextLastKnown = () async => _position(
-          clock,
-          latitude: 6,
-          accuracy: 2000,
-          takenAgo: const Duration(minutes: 2),
-        );
-
-        expect((await location.fixForCheck())!.latitude, 6);
-        expect(source.lastKnownForced, [true]);
-      });
-
       test('a last-known position that arrives after the screen went to the '
           'background is dropped', () async {
         source.reduced = true;
@@ -1714,11 +1528,7 @@ void main() {
 
   group('why a check goes without a position', () {
     late _FakeSource source;
-    CheckLocation make() => CheckLocation(
-      source: source,
-      clock: _FakeClock(),
-      refusalStore: _FakeRefusalStore(),
-    );
+    CheckLocation make() => CheckLocation(source: source, clock: _FakeClock());
 
     setUp(() => source = _FakeSource());
 
@@ -1745,6 +1555,625 @@ void main() {
         ..permission = LocationPermission.whileInUse
         ..failPermission = true;
       expect(await make().missingReason(), isNull);
+    });
+  });
+
+  group('whether location is ready for a check', () {
+    late _FakeClock clock;
+    late _FakeSource source;
+    late int changes;
+    CheckLocation make({
+      Duration failureSettle = Duration.zero,
+      Duration attemptGrace = const Duration(milliseconds: 20),
+      Duration attemptLimit = const Duration(milliseconds: 400),
+    }) {
+      final location = CheckLocation(
+        source: source,
+        clock: clock,
+        maxWait: const Duration(milliseconds: 40),
+        failureSettle: failureSettle,
+        attemptGrace: attemptGrace,
+        attemptLimit: attemptLimit,
+        onStateChanged: () => changes++,
+      );
+      // No timer of a request from the panel outlives its test.
+      addTearDown(location.dispose);
+      return location;
+    }
+
+    setUp(() {
+      clock = _FakeClock();
+      source = _FakeSource();
+      changes = 0;
+    });
+
+    /// The state a screen opening now reads.
+    Future<CheckLocationState> opened() async {
+      final location = make();
+      await location.start();
+      final state = location.state;
+      location.dispose();
+      return state;
+    }
+
+    group('decided per platform and state', () {
+      for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+        final name = platform.name;
+
+        test('$name: permission (precise or approximate) and location on is '
+            'ready, and blocks nothing', () async {
+          source.platform = platform;
+          expect(await opened(), CheckLocationState.ready);
+          source.reduced = true; // approximate only: enough
+          expect(await opened(), CheckLocationState.ready);
+          source.permission = LocationPermission.always;
+          expect(await opened(), CheckLocationState.ready);
+          expect(CheckLocationState.ready.blocksChecks, isFalse);
+        });
+
+        test('$name: location switched off blocks, as serviceOff', () async {
+          source
+            ..platform = platform
+            ..serviceOn = false;
+          expect(await opened(), CheckLocationState.serviceOff);
+          expect(CheckLocationState.serviceOff.blocksChecks, isTrue);
+        });
+
+        test('$name: nothing granted and the system can still ask blocks, as '
+            'denied', () async {
+          source
+            ..platform = platform
+            ..permission = LocationPermission.denied
+            ..handler = PermissionStatus.denied;
+          expect(await opened(), CheckLocationState.denied);
+          expect(CheckLocationState.denied.blocksChecks, isTrue);
+        });
+      }
+
+      test('Android: refused for good is told apart by permission_handler, '
+          'since geolocator says denied for both', () async {
+        source
+          ..permission = LocationPermission.denied
+          ..handler = PermissionStatus.permanentlyDenied;
+        expect(await opened(), CheckLocationState.deniedForever);
+        source.handler = PermissionStatus.restricted;
+        expect(await opened(), CheckLocationState.deniedForever);
+        expect(CheckLocationState.deniedForever.blocksChecks, isTrue);
+      });
+
+      test('iOS: geolocator says refused for good itself, after one refusal',
+          () async {
+        source
+          ..platform = TargetPlatform.iOS
+          ..permission = LocationPermission.deniedForever
+          ..handler = PermissionStatus.denied;
+        expect(await opened(), CheckLocationState.deniedForever);
+      });
+
+      test('permission is read before the switch: with both missing the '
+          'panel asks for permission first', () async {
+        source
+          ..permission = LocationPermission.denied
+          ..serviceOn = false;
+        expect(await opened(), CheckLocationState.denied);
+      });
+
+      test('a platform that cannot say blocks nothing: no check is stopped on '
+          'a guess', () async {
+        source.permission = LocationPermission.unableToDetermine;
+        expect(await opened(), CheckLocationState.unknown);
+        source
+          ..permission = LocationPermission.whileInUse
+          ..failPermission = true;
+        expect(await opened(), CheckLocationState.unknown);
+        expect(CheckLocationState.unknown.blocksChecks, isFalse);
+        expect(CheckLocationState.idle.blocksChecks, isFalse);
+      });
+
+      test('Android: refusing Play services\' dialog blocks, as '
+          'settingsRefused', () async {
+        final location = make();
+        await location.start();
+        source.fail(const LocationServiceDisabledException());
+        await _until(() => location.isRefused);
+        await _settle();
+        expect(location.state, CheckLocationState.settingsRefused);
+        expect(location.blocksChecks, isTrue);
+        // Permission and the switch still come first.
+        source.serviceOn = false;
+        await location.refresh();
+        expect(location.state, CheckLocationState.serviceOff);
+      });
+
+      test('iOS: the same error with location on is no refusal (there is no '
+          'such dialog), and blocks nothing', () async {
+        source.platform = TargetPlatform.iOS;
+        final location = make();
+        await location.start();
+        source.fail(const LocationServiceDisabledException());
+        await _settle();
+        await _settle();
+        await _settle();
+        expect(location.isRefused, isFalse);
+        expect(location.state, CheckLocationState.ready);
+        expect(location.blocksChecks, isFalse);
+      });
+
+      test('the screen is told when the state changes, and only then',
+          () async {
+        final location = make();
+        await location.start();
+        expect(changes, 1); // idle -> ready
+        await location.refresh();
+        await location.refresh();
+        expect(changes, 1);
+        source.serviceOn = false;
+        await location.refresh();
+        expect(changes, 2);
+        location.dispose();
+        source.serviceOn = true;
+        await location.refresh();
+        expect(changes, 2, reason: 'nothing after dispose');
+      });
+
+      test('switching location off while following brings the panel up '
+          'without a check or a resume', () async {
+        final location = make(failureSettle: const Duration(milliseconds: 30));
+        await location.start();
+        source.serviceOn = false;
+        source.fail(const LocationServiceDisabledException());
+        await _until(() => location.state == CheckLocationState.serviceOff);
+        expect(location.state, CheckLocationState.serviceOff);
+        expect(location.isRefused, isFalse);
+      });
+
+      test('permission withdrawn while following brings it up too', () async {
+        final location = make();
+        await location.start();
+        source.permission = LocationPermission.denied;
+        source.fail(const PermissionDeniedException('withdrawn'));
+        await _until(() => location.state == CheckLocationState.denied);
+        expect(location.state, CheckLocationState.denied);
+      });
+    });
+
+    group('a check about to go without a position', () {
+      test('location on and simply no fix in time: it goes, as "no_fix"',
+          () async {
+        final location = make();
+        await location.start();
+        expect(await location.blockedWithoutFix(), isFalse);
+        expect(await location.missingReason(), LocationMissing.noFix);
+      });
+
+      test('permission withdrawn since the screen looked: it does not go, and '
+          'the panel asks again', () async {
+        final location = make();
+        await location.start();
+        expect(location.blocksChecks, isFalse);
+        source
+          ..permission = LocationPermission.denied
+          ..handler = PermissionStatus.denied;
+        expect(await location.blockedWithoutFix(), isTrue);
+        expect(location.state, CheckLocationState.denied);
+        source.handler = PermissionStatus.permanentlyDenied;
+        expect(await location.blockedWithoutFix(), isTrue);
+        expect(location.state, CheckLocationState.deniedForever);
+      });
+
+      test('location switched off since: it does not go', () async {
+        final location = make();
+        await location.start();
+        source.serviceOn = false;
+        expect(await location.blockedWithoutFix(), isTrue);
+        expect(location.state, CheckLocationState.serviceOff);
+      });
+
+      test('a refusal still being looked into is waited for: it does not go',
+          () async {
+        final location = make(failureSettle: const Duration(milliseconds: 60));
+        await location.start();
+        source.fail(const LocationServiceDisabledException());
+        await _settle();
+        // The settle time has not run yet: the state still says ready.
+        expect(location.isRefused, isFalse);
+        expect(await location.blockedWithoutFix(), isTrue);
+        expect(location.state, CheckLocationState.settingsRefused);
+      });
+
+      test('a platform that does not answer cannot hold it: it goes', () async {
+        final location = make();
+        await location.start();
+        source.hangPermission = true;
+        final watch = Stopwatch()..start();
+        expect(await location.blockedWithoutFix(), isFalse);
+        expect(watch.elapsed, lessThan(const Duration(seconds: 6)));
+        expect(await location.missingReason(), isNull);
+      });
+
+      test('the whole check, as the screens run it: blocked when it would go '
+          'without a position and location is off', () async {
+        final location = make();
+        await location.start();
+        clock.advance(const Duration(seconds: 30)); // an old, silent stream
+        source.serviceOn = false;
+        final fix = await location.fixForCheck();
+        expect(fix, isNull);
+        expect(await location.blockedWithoutFix(), isTrue);
+      });
+
+      test('with a fix in hand nothing is asked: a position proves location '
+          'is on', () async {
+        final location = make();
+        await location.start();
+        clock.advance(location.maxWait);
+        source.emit(_position(clock));
+        await _settle();
+        final fix = await location.fixForCheck();
+        expect(fix, isNotNull);
+      });
+    });
+
+    group('after a refusal the dialog never comes back by itself', () {
+      Future<CheckLocation> refused() async {
+        final location = make();
+        await location.start();
+        source.fail(const LocationServiceDisabledException());
+        await _until(() => location.isRefused);
+        await _settle();
+        expect(source.streamsOpened, 1);
+        return location;
+      }
+
+      test('not on resume, not on the kiosk\'s timer, not on a check', () async {
+        final location = await refused();
+        // The dialog closing resumes the app; a kiosk reads again every few
+        // seconds; a face in front of the camera asks for a fix.
+        for (var i = 0; i < 3; i++) {
+          location.appInactive = true;
+          location.appInactive = false;
+          await location.resume();
+          await location.refresh();
+          location.pause();
+          await location.resume();
+          await location.fixForCheck();
+        }
+        expect(source.streamsOpened, 1);
+        expect(source.currentRequests, 0);
+        expect(location.state, CheckLocationState.settingsRefused);
+      });
+
+      test('not when the user switches location off and on again: the '
+          'refusal of the accuracy setting stands', () async {
+        final location = await refused();
+        source.serviceOn = false;
+        await location.refresh();
+        expect(location.state, CheckLocationState.serviceOff);
+        source.serviceOn = true;
+        await location.refresh();
+        expect(location.state, CheckLocationState.settingsRefused);
+        expect(source.streamsOpened, 1);
+      });
+    });
+
+    group('the panel\'s button', () {
+      test('"Cho phép" shows the system dialog; granted, the panel goes and '
+          'following starts', () async {
+        source
+          ..permission = LocationPermission.denied
+          ..handler = PermissionStatus.denied;
+        final location = make();
+        await location.start();
+        expect(location.state, CheckLocationState.denied);
+        expect(source.streamsOpened, 0);
+
+        final answer = Completer<PermissionStatus>();
+        source.onRequest = () => answer.future;
+        final tapped = location.resolve();
+        await _settle();
+        expect(source.permissionRequests, 1);
+        expect(location.isResolving, isTrue);
+        expect(location.blocksChecks, isTrue);
+        // Approximate is enough.
+        source
+          ..permission = LocationPermission.whileInUse
+          ..reduced = true;
+        answer.complete(PermissionStatus.denied);
+        await tapped;
+
+        expect(location.isResolving, isFalse);
+        expect(location.state, CheckLocationState.ready);
+        expect(location.blocksChecks, isFalse);
+        expect(location.isFollowing, isTrue);
+      });
+
+      test('"Cho phép" refused for good: the panel turns to the settings',
+          () async {
+        source
+          ..permission = LocationPermission.denied
+          ..handler = PermissionStatus.denied;
+        source.onRequest = () async {
+          source.handler = PermissionStatus.permanentlyDenied;
+          return PermissionStatus.permanentlyDenied;
+        };
+        final location = make();
+        await location.start();
+        await location.resolve();
+        expect(location.state, CheckLocationState.deniedForever);
+        expect(source.streamsOpened, 0);
+      });
+
+      test('"Mở Cài đặt" opens the app\'s page and starts nothing; coming back '
+          'with permission given clears the panel', () async {
+        source
+          ..permission = LocationPermission.denied
+          ..handler = PermissionStatus.permanentlyDenied;
+        final location = make();
+        await location.start();
+        await location.resolve();
+        expect(source.appSettingsOpened, 1);
+        expect(source.permissionRequests, 0);
+        expect(source.streamsOpened, 0);
+
+        location.pause(); // the settings app in front
+        source.permission = LocationPermission.whileInUse;
+        await location.resume();
+        expect(location.state, CheckLocationState.ready);
+        expect(location.isFollowing, isTrue);
+      });
+
+      test('"Bật định vị" on Android starts a stream with location off, for '
+          'Play services\' dialog; accepted, the panel goes', () async {
+        source.serviceOn = false;
+        final location = make();
+        await location.start();
+        expect(location.state, CheckLocationState.serviceOff);
+        expect(source.streamsOpened, 0);
+
+        await location.resolve();
+        expect(source.streamsOpened, 1);
+        expect(location.isResolving, isTrue);
+        // The panel keeps what it said, with the button busy.
+        expect(location.state, CheckLocationState.serviceOff);
+        expect(location.blocksChecks, isTrue);
+
+        location.appInactive = true; // the dialog
+        source.serviceOn = true; // "OK"
+        location.appInactive = false;
+        await location.resume();
+        await _until(() => !location.isResolving);
+        await _settle();
+        expect(location.state, CheckLocationState.ready);
+        expect(location.blocksChecks, isFalse);
+        expect(source.locationSettingsOpened, 0);
+        expect(location.isFollowing, isTrue);
+        expect(source.streamsOpened, 1, reason: 'the same stream goes on');
+      });
+
+      test('"Bật định vị" refused: the panel stays, and nothing else opens',
+          () async {
+        source.serviceOn = false;
+        final location = make();
+        await location.start();
+        await location.resolve();
+        location.appInactive = true;
+        source.fail(const LocationServiceDisabledException()); // "No thanks"
+        location.appInactive = false;
+        await location.resume();
+        await _until(() => !location.isResolving);
+        await _settle();
+        expect(location.state, CheckLocationState.serviceOff);
+        expect(source.locationSettingsOpened, 0);
+        expect(source.streamsOpened, 1);
+      });
+
+      test('"Bật định vị" where no dialog can be shown (no Play services): the '
+          'system\'s location settings open', () async {
+        source.serviceOn = false;
+        final location = make();
+        await location.start();
+        await location.resolve();
+        // The platform provider fails at once, with the app never inactive.
+        source.fail(const LocationServiceDisabledException());
+        await _until(() => source.locationSettingsOpened > 0);
+        expect(source.locationSettingsOpened, 1);
+        expect(location.isResolving, isFalse);
+        expect(location.state, CheckLocationState.serviceOff);
+      });
+
+      test('"Bật định vị" with nothing at all happening opens the location '
+          'settings once the attempt has waited long enough', () async {
+        source.serviceOn = false;
+        final location = make(attemptLimit: const Duration(milliseconds: 60));
+        await location.start();
+        await location.resolve();
+        await _until(() => !location.isResolving);
+        await _settle();
+        expect(source.locationSettingsOpened, 1);
+        expect(location.state, CheckLocationState.serviceOff);
+      });
+
+      test('iOS has no button for location off: nothing is started or opened',
+          () async {
+        source
+          ..platform = TargetPlatform.iOS
+          ..serviceOn = false;
+        final location = make();
+        await location.start();
+        await location.resolve();
+        expect(source.streamsOpened, 0);
+        expect(source.locationSettingsOpened, 0);
+        expect(location.isResolving, isFalse);
+        expect(location.state, CheckLocationState.serviceOff);
+      });
+
+      Future<CheckLocation> refused() async {
+        final location = make();
+        await location.start();
+        source.fail(const LocationServiceDisabledException());
+        await _until(() => location.isRefused);
+        await _settle();
+        return location;
+      }
+
+      test('"Bật" after a refusal shows the dialog again, once per tap',
+          () async {
+        final location = await refused();
+        expect(source.streamsOpened, 1);
+
+        await location.resolve();
+        expect(source.streamsOpened, 2);
+        expect(location.state, CheckLocationState.settingsRefused);
+        expect(location.isResolving, isTrue);
+        // A second tap while the dialog is up does nothing.
+        await location.resolve();
+        expect(source.streamsOpened, 2);
+
+        location.appInactive = true;
+        source.fail(const LocationServiceDisabledException()); // refused again
+        location.appInactive = false;
+        await location.resume();
+        await _until(() => !location.isResolving);
+        await _settle();
+        expect(location.state, CheckLocationState.settingsRefused);
+        expect(location.isRefused, isTrue);
+
+        // And again nothing by itself.
+        await location.resume();
+        await location.refresh();
+        await location.fixForCheck();
+        expect(source.streamsOpened, 2);
+
+        await location.resolve();
+        expect(source.streamsOpened, 3);
+      });
+
+      test('"Bật" accepted: a fix ends it and checks go again', () async {
+        final location = await refused();
+        await location.resolve();
+        location.appInactive = true;
+        location.appInactive = false; // "Turn on"
+        source.emit(_position(clock));
+        await _settle();
+        expect(location.isResolving, isFalse);
+        expect(location.isRefused, isFalse);
+        expect(location.state, CheckLocationState.ready);
+        expect(location.blocksChecks, isFalse);
+      });
+
+      test('"Bật" accepted with no fix yet: back from the dialog and no '
+          'refusal within the grace, accepted', () async {
+        final location = await refused();
+        await location.resolve();
+        location.appInactive = true;
+        location.appInactive = false;
+        await location.resume();
+        expect(location.isResolving, isTrue);
+        await _until(() => !location.isResolving);
+        await _settle();
+        expect(location.isRefused, isFalse);
+        expect(location.state, CheckLocationState.ready);
+        expect(source.streamsOpened, 2);
+      });
+
+      test('"Bật" with Google Location Accuracy turned on meanwhile in the '
+          'settings: no dialog and no error, the attempt accepts it', () async {
+        final location = make(attemptLimit: const Duration(milliseconds: 60));
+        await location.start();
+        source.fail(const LocationServiceDisabledException());
+        await _until(() => location.isRefused);
+        await location.resolve();
+        expect(location.isResolving, isTrue);
+        await _until(() => !location.isResolving);
+        await _settle();
+        expect(location.state, CheckLocationState.ready);
+        expect(location.isRefused, isFalse);
+        expect(source.locationSettingsOpened, 0);
+      });
+
+      test('leaving the app while the dialog is up does not count as an answer',
+          () async {
+        final location = await refused();
+        await location.resolve();
+        location.appInactive = true; // the dialog
+        location.pause(); // home button: the app goes away, the dialog with it
+        location.appInactive = false;
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(location.isResolving, isTrue, reason: 'no grace while away');
+        // Back, and the dialog answered "No thanks".
+        source.fail(const LocationServiceDisabledException());
+        await location.resume();
+        await _until(() => !location.isResolving);
+        await _settle();
+        expect(location.state, CheckLocationState.settingsRefused);
+      });
+
+      test('a check that was waiting when the button was tapped does not go',
+          () async {
+        final location = await refused();
+        await location.resolve();
+        expect(await location.fixForCheck(), isNull);
+        expect(await location.blockedWithoutFix(), isTrue);
+      });
+    });
+
+    group('the refusal is not kept, and the flag of older versions is gone', () {
+      test('a saved refusal of an older version does not hold a new screen: '
+          'its stream starts like any other', () async {
+        SharedPreferences.setMockInitialValues({legacySettingsRefusalKey: true});
+        final location = make();
+        await location.start();
+        expect(location.isRefused, isFalse);
+        expect(location.state, CheckLocationState.ready);
+        expect(source.streamsOpened, 1);
+      });
+
+      test('the flag is removed at start, and nothing else with it', () async {
+        SharedPreferences.setMockInitialValues({
+          legacySettingsRefusalKey: true,
+          'fa_server_url': 'http://10.0.2.2:5080',
+        });
+        await forgetLegacySettingsRefusal();
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.containsKey(legacySettingsRefusalKey), isFalse);
+        expect(prefs.getString('fa_server_url'), 'http://10.0.2.2:5080');
+      });
+
+      test('with nothing saved there is nothing to do', () async {
+        SharedPreferences.setMockInitialValues({});
+        await forgetLegacySettingsRefusal();
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getKeys(), isEmpty);
+      });
+
+      test('the key is the one versions up to 1.0.5 wrote', () {
+        expect(legacySettingsRefusalKey, 'location_settings_dialog_refused');
+      });
+    });
+  });
+
+  group('asking when a check screen opens, through the platform source', () {
+    test('never asked: the dialog is shown', () async {
+      final source = _FakeSource()
+        ..permission = LocationPermission.denied
+        ..handler = PermissionStatus.denied;
+      await requestLocationPermissionIfNeeded(source: source);
+      expect(source.permissionRequests, 1);
+    });
+
+    test('approximate or precise already: nothing is asked', () async {
+      final source = _FakeSource()..handler = PermissionStatus.denied;
+      await requestLocationPermissionIfNeeded(source: source);
+      expect(source.permissionRequests, 0);
+    });
+
+    test('refused for good: nothing is asked (the panel offers the settings)',
+        () async {
+      final source = _FakeSource()
+        ..permission = LocationPermission.denied
+        ..handler = PermissionStatus.permanentlyDenied;
+      await requestLocationPermissionIfNeeded(source: source);
+      expect(source.permissionRequests, 0);
     });
   });
 
@@ -1900,20 +2329,6 @@ class _FakeClock implements CheckClock {
   Duration elapsed() => _elapsed;
 }
 
-class _FakeRefusalStore implements LocationRefusalStore {
-  bool saved = false;
-  int saves = 0;
-
-  @override
-  Future<bool> load() async => saved;
-
-  @override
-  Future<void> save() async {
-    saves++;
-    saved = true;
-  }
-}
-
 class _FakeSource implements LocationSource {
   LocationPermission permission = LocationPermission.whileInUse;
   bool serviceOn = true;
@@ -1925,15 +2340,19 @@ class _FakeSource implements LocationSource {
   Future<Position> Function()? nextCurrent;
   StreamController<Position>? _controller;
 
-  /// False by default: the platform without a provider to switch to, where a
-  /// refusal stops following (the tests written before the switch). The
-  /// Android tests set it.
+  /// Android with Play services, unless a test says otherwise.
   @override
-  bool canForceLocationManager = false;
+  TargetPlatform platform = TargetPlatform.android;
 
-  /// `forceLocationManager` of every stream opened and every request made.
-  final List<bool> streamForced = [];
-  final List<bool> requestForced = [];
+  /// What permission_handler says; asked only when geolocator says denied.
+  PermissionStatus handler = PermissionStatus.denied;
+
+  /// What the system's permission dialog does when it is shown: by default
+  /// nothing changes and permission_handler's answer comes back.
+  Future<PermissionStatus> Function()? onRequest;
+  int permissionRequests = 0;
+  int appSettingsOpened = 0;
+  int locationSettingsOpened = 0;
 
   bool get listening => _controller?.hasListener ?? false;
 
@@ -1960,24 +2379,41 @@ class _FakeSource implements LocationSource {
   }
 
   @override
+  Future<PermissionStatus> permissionStatus() async => handler;
+
+  @override
+  Future<PermissionStatus> requestPermission() async {
+    permissionRequests++;
+    final answer = onRequest;
+    return answer == null ? handler : answer();
+  }
+
+  @override
+  Future<bool> openAppSettings() async {
+    appSettingsOpened++;
+    return true;
+  }
+
+  @override
+  Future<bool> openLocationSettings() async {
+    locationSettingsOpened++;
+    return true;
+  }
+
+  @override
   Future<bool> isReducedAccuracy() async => reduced;
 
   @override
-  Stream<Position> positionStream({bool forceLocationManager = false}) {
+  Stream<Position> positionStream() {
     streamsOpened++;
-    streamForced.add(forceLocationManager);
     final controller = StreamController<Position>();
     _controller = controller;
     return controller.stream;
   }
 
   @override
-  Future<Position> currentPosition(
-    Duration timeLimit, {
-    bool forceLocationManager = false,
-  }) {
+  Future<Position> currentPosition(Duration timeLimit) {
     currentRequests++;
-    requestForced.add(forceLocationManager);
     lastTimeLimit = timeLimit;
     final next = nextCurrent;
     // As the real plugin does: a request that has not answered in time fails.
@@ -1990,13 +2426,9 @@ class _FakeSource implements LocationSource {
   Future<Position?> Function()? nextLastKnown;
   int lastKnownLookups = 0;
 
-  /// `forceLocationManager` of every last-known lookup.
-  final List<bool> lastKnownForced = [];
-
   @override
-  Future<Position?> lastKnownPosition({bool forceLocationManager = false}) {
+  Future<Position?> lastKnownPosition() {
     lastKnownLookups++;
-    lastKnownForced.add(forceLocationManager);
     final next = nextLastKnown;
     return next == null ? Future.value(null) : next();
   }

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import '../config/app_config.dart';
+import '../config/app_version.dart';
 import 'api_exception.dart';
 import 'models/json_read.dart';
 import 'session.dart';
@@ -43,6 +44,8 @@ class ApiEnvelope {
 ///   * a failure keeps its real HTTP status, which [ApiException] carries;
 ///   * the token goes in `Authorization: Bearer` and nowhere else;
 ///   * kiosk checks carry `X-Station-Key` and `X-Device-Code` instead of a login;
+///   * every request says which version of the app sent it (`X-App-Version`),
+///     and a 426 means the server no longer takes checks from this version;
 ///   * images are endpoints with `image/jpeg`, not base64 inside JSON.
 class ApiClient {
   ApiClient._();
@@ -67,6 +70,12 @@ class ApiClient {
   /// account was deactivated. Wire this to sign out and show the login screen --
   /// retrying cannot help, and every subsequent call would fail the same way.
   void Function()? onUnauthorized;
+
+  /// Called when the server answers 426: this version of the app is older than
+  /// the minimum the server takes checks from (`MIN_APP_VERSION`). Wire this to
+  /// the dialog that leads to the store; like [onUnauthorized] it is one place,
+  /// so neither check screen has to recognise the status itself.
+  void Function()? onUpgradeRequired;
 
   String get baseUrl => AppConfig.apiBaseUrl;
 
@@ -181,7 +190,10 @@ class ApiClient {
 
     return _send(
       () async {
-        final streamed = await request.send().timeout(uploadTimeout);
+        // Through the shared client like every other request, not
+        // `request.send()`, which opens a client of its own: one transport for
+        // everything, and one a test can stand in for.
+        final streamed = await _http.send(request).timeout(uploadTimeout);
         return http.Response.fromStream(streamed);
       },
       signalUnauthorized: _signalsSignOut(station: station),
@@ -214,6 +226,7 @@ class ApiClient {
       if (response.statusCode == 401 && _signalsSignOut(station: station)) {
         onUnauthorized?.call();
       }
+      if (response.statusCode == 426) onUpgradeRequired?.call();
       throw ApiException(
         _errorFromBody(response) ?? 'could not load image',
         statusCode: response.statusCode,
@@ -233,6 +246,7 @@ class ApiClient {
   /// image widget on that screen would otherwise send nothing and be refused;
   /// the station headers are ignored by every route that does not ask for them.
   Map<String, String> get imageHeaders => {
+    ..._versionHeader,
     ...Session.instance.authHeaders,
     ...StationConfig.instance.headers,
   };
@@ -244,7 +258,7 @@ class ApiClient {
   Future<bool> ping() async {
     try {
       final response = await _http
-          .get(Uri.parse('${AppConfig.apiRoot}/'))
+          .get(Uri.parse('${AppConfig.apiRoot}/'), headers: _versionHeader)
           .timeout(const Duration(seconds: 8));
       return response.statusCode == 200;
     } catch (_) {
@@ -257,9 +271,19 @@ class ApiClient {
   Map<String, String> _headers({bool station = false, bool json = false}) => {
     'Accept': 'application/json',
     if (json) 'Content-Type': 'application/json',
+    ..._versionHeader,
     ...Session.instance.authHeaders,
     if (station) ...StationConfig.instance.headers,
   };
+
+  /// `X-App-Version: 1.0.6`, on every request, the multipart check uploads
+  /// included: the server refuses a check from a version below its minimum
+  /// (426), and an app that says nothing counts as below it. Empty only when
+  /// the platform could not say which version this is (see [AppVersion.load]).
+  static Map<String, String> get _versionHeader {
+    final version = AppVersion.name;
+    return version == null ? const {} : {'X-App-Version': version};
+  }
 
   Future<ApiEnvelope> _send(
     Future<http.Response> Function() request, {
@@ -322,6 +346,9 @@ class ApiClient {
     if (response.statusCode == 401 && signalUnauthorized) {
       onUnauthorized?.call();
     }
+    // Only the two check routes answer 426 today, but whichever route it is,
+    // the answer is the same: this version is too old to go on with.
+    if (response.statusCode == 426) onUpgradeRequired?.call();
     throw ApiException(
       asStringOrNull(payload['error']) ?? 'request failed',
       statusCode: response.statusCode,

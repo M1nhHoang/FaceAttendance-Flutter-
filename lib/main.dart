@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -6,6 +8,8 @@ import 'api/api.dart';
 import 'config/remembered_login.dart';
 import 'login_page/login_page.dart';
 import 'pages/home_page.dart';
+import 'services/app_update.dart';
+import 'services/check_location.dart' show forgetLegacySettingsRefusal;
 import 'shell/app_shell.dart';
 import 'theme/app_system_bars.dart';
 import 'theme/app_theme.dart';
@@ -82,9 +86,21 @@ Future<void> main() async {
       '/login',
       (route) => false,
     ),
+    // A check refused because this version is too old: the same dialog as the
+    // question asked at start.
+    onUpgradeRequired: AppUpdate.instance.upgradeRequired,
   );
 
+  // A refusal of Play services' location dialog saved by an older version, which
+  // switched the app for good to the platform's location provider. That is no
+  // longer done, and the saved flag must not come back with a downgrade.
+  unawaited(forgetLegacySettingsRefusal());
+
   runApp(const MyApp());
+
+  // Asks the server for its minimum version once the first frame is up, and
+  // again whenever the app comes back to the foreground.
+  AppUpdate.instance.attach(navigatorKey);
 }
 
 class MyApp extends StatelessWidget {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api/api.dart';
 import '../config/app_config.dart';
+import '../config/app_version.dart';
 import '../config/server_config.dart';
 import '../login_page/login_page.dart';
 import '../widgets/widgets.dart';
@@ -10,6 +11,23 @@ import 'my_password_page.dart';
 import 'profile_edit_page.dart';
 import 'server_config_page.dart';
 import 'station_setup_page.dart';
+
+/// The line at the foot of the settings tab: the app's name and the installed
+/// version, as the stores show it ("1.0.6"). It printed a constant "1.0.0" until
+/// 2026-12-10. Without a version (the platform could not say) it keeps the name
+/// alone.
+class AppVersionLine extends StatelessWidget {
+  const AppVersionLine({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final version = AppVersion.name;
+    return Text(
+      version == null ? 'AZ Vision' : 'AZ Vision · phiên bản $version',
+      style: AppText.meta,
+    );
+  }
+}
 
 /// The third tab: who you are, what you can reach, and the way out.
 ///
@@ -148,12 +166,7 @@ class _SettingsPageState extends State<SettingsPage> {
             onPressed: _confirmLogout,
           ),
           const SizedBox(height: AppSpace.lg),
-          Center(
-            child: Text(
-              'AZ Vision · phiên bản ${AppConfig.appVersion}',
-              style: AppText.meta,
-            ),
-          ),
+          const Center(child: AppVersionLine()),
         ],
       ),
     );
