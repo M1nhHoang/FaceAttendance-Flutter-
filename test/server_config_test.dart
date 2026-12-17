@@ -152,4 +152,72 @@ void main() {
       expect(AppConfig.serverUrl, AppConfig.defaultServerUrl);
     });
   });
+
+  // Since 1.0.6 the company's own server is HTTPS at a name, and its old
+  // clear-text address closes once every install has moved: a phone that kept
+  // the old one would send passwords and faces unencrypted until then, and
+  // stop working after.
+  group('the company server moved to HTTPS', () {
+    const https = 'https://chamcong.azvision.ai';
+
+    test('the build default is the HTTPS address', () {
+      expect(AppConfig.productionServer, https);
+    });
+
+    test('every old way of writing it means the HTTPS address', () {
+      for (final old in [
+        'http://171.244.41.218:5000',
+        'http://171.244.41.218',
+        ' 171.244.41.218:5000 ',
+        'https://171.244.41.218',
+        'http://chamcong.azvision.ai:5000',
+        'http://CHAMCONG.azvision.ai',
+        'https://chamcong.azvision.ai:443',
+      ]) {
+        expect(ServerConfig.canonical(old), https, reason: old);
+      }
+    });
+
+    test('another company\'s server keeps its address, plain HTTP included', () {
+      expect(ServerConfig.canonical('http://192.168.1.10:5000'),
+          'http://192.168.1.10:5000');
+      expect(ServerConfig.canonical('http://171.244.41.219:5000'),
+          'http://171.244.41.219:5000');
+      expect(ServerConfig.canonical('https://chamcong.other.vn'),
+          'https://chamcong.other.vn');
+    });
+
+    test('typing the old IP on the server screen saves the HTTPS address',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      await ServerConfig.instance.save(
+          ServerConfig.compose(host: '171.244.41.218', port: '5000'));
+      expect(AppConfig.serverUrl, https);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('fa_server_url'), https);
+    });
+
+    test('an install that saved the old address is moved on restart', () async {
+      SharedPreferences.setMockInitialValues(
+          {'fa_server_url': 'http://171.244.41.218:5000'});
+      await ServerConfig.instance.restore();
+      expect(AppConfig.serverUrl, https);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('fa_server_url'), https);
+    });
+
+    test('an install that saved another server keeps it on restart', () async {
+      SharedPreferences.setMockInitialValues(
+          {'fa_server_url': 'http://10.0.0.7:8000'});
+      await ServerConfig.instance.restore();
+      expect(AppConfig.serverUrl, 'http://10.0.0.7:8000');
+    });
+
+    test('port 443 without a scheme means https', () {
+      expect(ServerConfig.compose(host: 'cham.example.vn', port: '443'),
+          'https://cham.example.vn:443');
+      expect(ServerConfig.compose(host: 'http://cham.example.vn', port: '443'),
+          'http://cham.example.vn:443');
+    });
+  });
 }

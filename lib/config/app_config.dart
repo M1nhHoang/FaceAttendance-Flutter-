@@ -20,8 +20,20 @@ abstract final class AppConfig {
   /// `flutter build apk --dart-define=SERVER_URL=https://faceai.example.com`
   static const String _override = String.fromEnvironment('SERVER_URL');
 
-  static const String productionServer = 'http://171.244.41.218:5000';
-  static const String devServer = 'http://171.244.41.218:5000';
+  /// The company's own server: nginx with a Let's Encrypt certificate in front
+  /// of the app on 171.244.41.218, since 1.0.6 (2026-12-17). Before that the
+  /// app talked to it in clear text at http://171.244.41.218:5000.
+  static const String productionServer = 'https://chamcong.azvision.ai';
+  static const String devServer = 'https://chamcong.azvision.ai';
+
+  /// Every way the company's own server has been written: its bare IP from
+  /// before it had a name, and the name itself. An address with one of these
+  /// hosts, whatever its scheme and port, means [productionServer]
+  /// (`ServerConfig.canonical`).
+  static const Set<String> companyServerHosts = {
+    '171.244.41.218',
+    'chamcong.azvision.ai',
+  };
 
   /// What this build was compiled to talk to, before any device-local setting.
   /// Also what "Khôi phục mặc định" restores to.

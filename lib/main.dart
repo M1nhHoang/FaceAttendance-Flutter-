@@ -6,6 +6,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'api/api.dart';
 import 'config/remembered_login.dart';
+import 'config/tls_roots.dart';
 import 'login_page/login_page.dart';
 import 'pages/home_page.dart';
 import 'services/app_update.dart';
@@ -59,6 +60,10 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Before any request: the company's server is HTTPS with a Let's Encrypt
+  // certificate, whose root Android 7.0 lacks (config/tls_roots.dart).
+  trustLetsEncryptRoot();
 
   // The app under the system navigation bar on every Android, as Android 15 and
   // later draw it anyway. The bar's colour comes from `appBuilder`.

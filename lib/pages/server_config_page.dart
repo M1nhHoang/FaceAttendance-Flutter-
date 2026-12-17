@@ -64,9 +64,11 @@ class _ServerConfigPageState extends State<ServerConfigPage> {
 
   /// The address the two fields currently describe. Not what the app is using --
   /// that only changes on save.
-  String get _typedUrl => ServerConfig.compose(
-    host: _hostController.text,
-    port: _portController.text,
+  /// What the two fields address. The company's own server, typed as its old IP
+  /// or with another port, comes out as its HTTPS address
+  /// (`ServerConfig.canonical`), and that is what is tested and saved.
+  String get _typedUrl => ServerConfig.canonical(
+    ServerConfig.compose(host: _hostController.text, port: _portController.text),
   );
 
   /// Returns the message to show, or null when the fields are usable.
@@ -224,8 +226,8 @@ class _ServerConfigPageState extends State<ServerConfigPage> {
               AzField(
                 controller: _hostController,
                 label: 'Địa chỉ',
-                helper: 'IP hoặc tên miền, ví dụ: 171.244.41.218',
-                hint: '171.244.41.218',
+                helper: 'IP hoặc tên miền, ví dụ: chamcong.azvision.ai',
+                hint: 'chamcong.azvision.ai',
                 keyboardType: TextInputType.url,
                 textInputAction: TextInputAction.next,
                 // Any edit invalidates a result that was measured against the old

@@ -18,8 +18,11 @@
   this to a single IP never made that safe either, it only made it unsafe on one
   route instead of all of them.
 
-  This is a workaround for a missing certificate, not a decision. Put the server
-  behind TLS, change the default to https:// and delete this whole file.
+  Since 1.0.6 the company's own server is HTTPS (chamcong.azvision.ai) and the
+  app's default, and its old clear-text address is rewritten to it
+  (ServerConfig.canonical). The exemption stays on purpose: the same store app
+  is pointed at other companies' servers, typed in by IP on the server screen,
+  and those may well answer plain HTTP only.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true" />

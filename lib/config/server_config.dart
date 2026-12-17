@@ -44,11 +44,19 @@ class ServerConfig {
     final saved = prefs.getString(_keyServerUrl)?.trim();
     // An empty string would compose into "http://:5000" and fail every request
     // with a message about the network rather than about the setting.
-    _override = (saved == null || saved.isEmpty) ? null : saved;
+    if (saved == null || saved.isEmpty) {
+      _override = null;
+      return;
+    }
+    // Saved by hand before the company's server moved to HTTPS (a kiosk set up
+    // from a note, say): moved with it, and stored so, once.
+    final current = canonical(saved);
+    if (current != saved) await prefs.setString(_keyServerUrl, current);
+    _override = current;
   }
 
   Future<void> save(String url) async {
-    final cleaned = url.trim();
+    final cleaned = canonical(url);
     _override = cleaned;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyServerUrl, cleaned);
@@ -59,6 +67,24 @@ class ServerConfig {
     _override = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_keyServerUrl);
+  }
+
+  /// [url], or [AppConfig.productionServer] when it is the company's own server
+  /// written any other way: its old bare IP, or its name with another scheme or
+  /// port ([AppConfig.companyServerHosts]). That server answers in clear text
+  /// on port 5000 only until every install has moved to HTTPS, and a phone that
+  /// kept its old address would go on sending passwords and faces unencrypted
+  /// until then, and stop working after. Any other server, such as another
+  /// company's reached by IP over plain HTTP, is left as it is.
+  static String canonical(String url) {
+    final cleaned = url.trim();
+    // A bare "host:port" has no scheme, and Uri reads no host out of it.
+    final host = Uri.tryParse(
+      cleaned.contains('://') ? cleaned : 'http://$cleaned',
+    )?.host.toLowerCase();
+    return host != null && AppConfig.companyServerHosts.contains(host)
+        ? AppConfig.productionServer
+        : cleaned;
   }
 
   /// Compose a base URL from the two fields the form collects.
@@ -78,6 +104,9 @@ class ServerConfig {
       h = h.substring('https://'.length);
     } else if (h.startsWith('http://')) {
       h = h.substring('http://'.length);
+    } else if (port.trim() == '443') {
+      // 443 is the HTTPS port: nobody typing it means plain HTTP there.
+      scheme = 'https';
     }
 
     final slash = h.indexOf('/');
