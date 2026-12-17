@@ -54,45 +54,50 @@ class StaffSearchBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: height,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: AppPalette.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppPalette.lineStrong),
-      ),
-      child: Row(
-        children: [
-          const AzIcon(AzIcons.search, size: 18, color: AppPalette.ink4),
-          const SizedBox(width: 8),
-          Expanded(
-            child: TextField(
-              key: fieldKey,
-              controller: controller,
-              onChanged: onChanged,
-              textInputAction: TextInputAction.search,
-              cursorColor: AppPalette.accent,
-              style: AppType.field,
-              // Every border is switched off by name: the app's theme gives an
-              // input an outline through `enabledBorder`, which wins over
-              // `border`.
-              decoration: InputDecoration(
-                isCollapsed: true,
-                filled: false,
-                contentPadding: EdgeInsets.zero,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                disabledBorder: InputBorder.none,
-                errorBorder: InputBorder.none,
-                focusedErrorBorder: InputBorder.none,
-                hintText: StaffText.searchHint,
-                hintStyle: AppType.field.copyWith(color: AppPalette.ink4),
+    // A touch outside the box lets the keyboard go, one on the box keeps it, as
+    // in `AzSearchField` (see `AzSearchField.releaseFocus`).
+    return TextFieldTapRegion(
+      child: Container(
+        height: height,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: AppPalette.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppPalette.lineStrong),
+        ),
+        child: Row(
+          children: [
+            const AzIcon(AzIcons.search, size: 18, color: AppPalette.ink4),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                key: fieldKey,
+                controller: controller,
+                onChanged: onChanged,
+                onTapOutside: AzSearchField.releaseFocus,
+                textInputAction: TextInputAction.search,
+                cursorColor: AppPalette.accent,
+                style: AppType.field,
+                // Every border is switched off by name: the app's theme gives an
+                // input an outline through `enabledBorder`, which wins over
+                // `border`.
+                decoration: InputDecoration(
+                  isCollapsed: true,
+                  filled: false,
+                  contentPadding: EdgeInsets.zero,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  disabledBorder: InputBorder.none,
+                  errorBorder: InputBorder.none,
+                  focusedErrorBorder: InputBorder.none,
+                  hintText: StaffText.searchHint,
+                  hintStyle: AppType.field.copyWith(color: AppPalette.ink4),
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

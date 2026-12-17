@@ -1442,6 +1442,46 @@ void main() {
       expect(heard, 'duc');
       expect(controller.text, 'duc');
     });
+
+    testWidgets('a touch outside lets the keyboard go, one on the box keeps it', (
+      tester,
+    ) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      await _pump(
+        tester,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 240,
+              child: AzSearchField(controller: controller, hint: 'Tìm theo tên'),
+            ),
+            const SizedBox(key: ValueKey('outside'), width: 240, height: 200),
+          ],
+        ),
+      );
+      bool focused() =>
+          tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus;
+
+      await tester.showKeyboard(find.byType(TextField));
+      await tester.pump();
+      expect(focused(), isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
+
+      // The magnifier is the box's.
+      await tester.tapAt(tester.getCenter(find.byType(AzIcon)));
+      await tester.pump();
+      expect(focused(), isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
+
+      // A finger anywhere else, as on a phone.
+      await tester.tapAt(tester.getCenter(find.byKey(const ValueKey('outside'))));
+      await tester.pump();
+      expect(focused(), isFalse);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(controller.text, isEmpty);
+    });
   });
 
   group('AzSwitch and AzSwitchRow', () {

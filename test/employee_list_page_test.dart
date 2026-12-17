@@ -552,6 +552,48 @@ void main() {
       expect(_builtRows(tester), [12]);
     });
 
+    testWidgets(
+      'a touch outside the search box lets the keyboard go, and the search stays',
+      (tester) async {
+        await _pump(tester, _FakeServer(_board()));
+        await _type(tester, 'duc');
+        expect(tester.testTextInput.isVisible, isTrue);
+
+        // A touch on the box itself, its magnifier, keeps the keyboard.
+        await tester.tapAt(
+          tester.getCenter(
+            find.descendant(
+              of: find.byType(StaffSearchBox),
+              matching: find.byType(AzIcon),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.isVisible, isTrue);
+
+        // The title is outside it.
+        await tester.tapAt(
+          tester.getCenter(
+            find.descendant(
+              of: find.byType(AzPageHeader),
+              matching: find.text(StaffText.title),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.isVisible, isFalse);
+        expect(_builtRows(tester), [12]);
+
+        // So is the list: a drag on it starts with a touch outside the box too.
+        await _type(tester, '');
+        expect(tester.testTextInput.isVisible, isTrue);
+        await tester.drag(find.byType(StaffRow).first, const Offset(0, -200));
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.isVisible, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets('the "+" floats over the list, and there is no switch', (
       tester,
     ) async {

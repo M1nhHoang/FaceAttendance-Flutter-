@@ -987,6 +987,36 @@ void main() {
       await tester.pumpAndSettle();
       expect(_people(tester), ['Võ Ngọc Đức']);
     });
+
+    testWidgets('a touch outside the box lets the keyboard go, and the search stays', (
+      tester,
+    ) async {
+      await _pump(tester, _FakeServer());
+      await _search(tester, 'duc');
+      expect(tester.testTextInput.isVisible, isTrue);
+
+      await tester.tapAt(
+        tester.getCenter(
+          find.descendant(
+            of: find.byType(AzPageHeader),
+            matching: find.text('Lịch sử'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(find.byType(AzSearchField), findsOneWidget);
+      expect(_people(tester), ['Võ Ngọc Đức']);
+
+      // A person tapped while the keyboard is up opens, and the keyboard goes.
+      await tester.showKeyboard(find.byType(TextField));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Võ Ngọc Đức'));
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(find.byType(AzSheetFrame), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('on a phone a tap on a person opens their day in a sheet', () {
