@@ -119,6 +119,9 @@ enum DayFilter {
   /// A phone check sent without a position.
   noLocation('Không có vị trí'),
 
+  /// A check that may have been faked: the yellow corner. The user's label.
+  suspect('Nghi gian lận'),
+
   /// A day the server was told to excuse, whole or half.
   leave('Nghỉ phép'),
 
@@ -147,6 +150,7 @@ enum DayFilter {
             (facts.isAbsent || facts.absentShifts > 0),
       DayFilter.outside => facts.isOutside,
       DayFilter.noLocation => facts.isNoLocation,
+      DayFilter.suspect => facts.isSuspect,
       DayFilter.leave => facts.isExcused,
       DayFilter.notChecked => !facts.hasRow && !facts.isDayOff,
     };

@@ -51,5 +51,11 @@
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="https"/>
         </intent>
+        <!-- Play Integrity needs both. IntegrityChannel.kt asks whether they
+             are installed, to tell a device that can never attest from one
+             that failed once, and from Android 11 that question is answered
+             only for packages declared here. -->
+        <package android:name="com.android.vending"/>
+        <package android:name="com.google.android.gms"/>
     </queries>
 </manifest>

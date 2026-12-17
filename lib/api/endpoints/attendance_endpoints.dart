@@ -1,8 +1,6 @@
 import 'dart:typed_data';
 import 'dart:ui' show Size;
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
-
 import '../api_client.dart';
 import '../api_exception.dart';
 import '../employee_scope.dart';
@@ -79,6 +77,11 @@ class AttendanceEndpoints {
     }
   }
 
+  ///
+  /// [session] is the kiosk's attestation session, sent as `X-Station-Session`
+  /// (`services/attestation/station_attestation.dart`); [attest] are the fields
+  /// a frame carries when it goes without one because the server's emergency
+  /// switch is on (`attest_error`).
   Future<StationCheckResult> stationCheck({
     String? filePath,
     List<int>? bytes,
@@ -87,19 +90,25 @@ class AttendanceEndpoints {
     double? accuracy,
     Duration? locationAge,
     bool? mocked,
+    String? session,
+    Map<String, String> attest = const {},
   }) async {
     final envelope = await _client.postImage(
       '/checks/station',
       filePath: filePath,
       bytes: bytes,
       station: true,
-      fields: locationFields(
-        latitude,
-        longitude,
-        accuracy: accuracy,
-        age: locationAge,
-        mocked: mocked,
-      ),
+      headers: {'X-Station-Session': ?session},
+      fields: {
+        ...locationFields(
+          latitude,
+          longitude,
+          accuracy: accuracy,
+          age: locationAge,
+          mocked: mocked,
+        ),
+        ...attest,
+      },
     );
     final frame = asObject(envelope.meta['frame']);
     final width = asIntOrNull(frame['width']);
@@ -149,6 +158,28 @@ class AttendanceEndpoints {
         mocked: mocked,
         missing: missing,
       ),
+    );
+    return CheckOutcome.fromJson(envelope.object);
+  }
+
+  /// The same check, sent from values already made into fields: [image] is the
+  /// exact bytes uploaded, [fields] the exact strings of [locationFields], and
+  /// [attest] what the attestation adds (`attest_challenge` and a token or an
+  /// assertion, or `attest_error` when the server's emergency switch is on).
+  ///
+  /// The check screen uses this one because the attestation is bound to a hash
+  /// of those bytes and strings (`services/attestation/client_data.dart`): they
+  /// are made once and both the hash and the upload are taken from them, so the
+  /// two cannot differ by a rounding or a re-encoding.
+  Future<CheckOutcome> sendMobileCheck({
+    required List<int> image,
+    required Map<String, String> fields,
+    Map<String, String> attest = const {},
+  }) async {
+    final envelope = await _client.postImage(
+      '/checks/mobile',
+      bytes: image,
+      fields: {...fields, ...attest},
     );
     return CheckOutcome.fromJson(envelope.object);
   }
@@ -246,9 +277,8 @@ class AttendanceEndpoints {
   /// none, when the caller knows. It never goes with coordinates: the server
   /// keeps a reason only while the position is missing.
   ///
-  /// Public for tests only: [ApiClient.postImage] sends through its own HTTP
-  /// client, so a test cannot intercept the multipart body.
-  @visibleForTesting
+  /// The check screen makes these itself, once, for [sendMobileCheck]: an
+  /// attested check's client data is built from the very strings sent.
   static Map<String, String> locationFields(
     double? latitude,
     double? longitude, {

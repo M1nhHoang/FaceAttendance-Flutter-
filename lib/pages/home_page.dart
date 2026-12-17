@@ -11,6 +11,7 @@ import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../api/api.dart';
+import '../services/attestation/station_attestation.dart';
 import '../services/check_location.dart';
 import '../utils/camera_frame.dart';
 import '../utils/camera_input.dart';
@@ -258,6 +259,21 @@ class _MyHomePageState extends State<MyHomePage>
     }
   }
 
+  /// This unit's attestation session: opened when the kiosk opens, renewed
+  /// before it runs out, and sent with every frame. While none can be had a
+  /// panel says so in the hint's place and no frame is sent; it keeps trying.
+  final StationAttestation _attest = StationAttestation();
+
+  void _onAttestState() {
+    if (!mounted) return;
+    setState(() {
+      if (_attest.blocksChecks) {
+        _hasFaceDetected = false;
+        _facesDetected = [];
+      }
+    });
+  }
+
   /// The address of the unit, looked up from the fixes above.
   late final CheckAddress _addressLookup = CheckAddress(
     onChanged: (address) {
@@ -421,6 +437,8 @@ class _MyHomePageState extends State<MyHomePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _attest.addListener(_onAttestState);
+    _attest.start();
     // The location follows the permission request rather than racing it, so
     // nobody is shown two location dialogs at once.
     _requestPermissions().then((_) {
@@ -462,6 +480,9 @@ class _MyHomePageState extends State<MyHomePage>
     _faceDetector.close();
     _location.dispose();
     _locationRecheck?.cancel();
+    _attest
+      ..removeListener(_onAttestState)
+      ..dispose();
     _addressLookup.close();
     _sweepTimer?.cancel();
     // Each card holds a decoded frame; the engine will not collect those for us.
@@ -479,6 +500,7 @@ class _MyHomePageState extends State<MyHomePage>
     _location.appInactive = state == AppLifecycleState.inactive;
     if (state == AppLifecycleState.resumed) {
       if (!_covered) _location.resume();
+      _attest.resume();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       _location.pause();
@@ -560,9 +582,10 @@ class _MyHomePageState extends State<MyHomePage>
   Future<void> onCameraFrame(CameraImage image) async {
     if (!isCameraStreamActive) return;
     if (_isSending) return;
-    // Location is not ready: nothing may be sent, so nothing is looked for.
-    // The panel says why, and the preview keeps running behind it.
-    if (_location.blocksChecks) return;
+    // Location is not ready, or the unit has no attestation session: nothing
+    // may be sent, so nothing is looked for. The panel says why, and the
+    // preview keeps running behind it.
+    if (_location.blocksChecks || _attest.blocksChecks) return;
 
     // Two throttles and a re-entrancy guard, and all three are load-bearing:
     // together they are the only thing between a doorway with somebody standing
@@ -596,7 +619,7 @@ class _MyHomePageState extends State<MyHomePage>
       // Location may have stopped being ready while the detector ran. The
       // panel is up then: this frame is neither shown nor sent, or its
       // brackets would stay frozen on the face behind the panel.
-      if (_location.blocksChecks) return;
+      if (_location.blocksChecks || _attest.blocksChecks) return;
 
       final now = DateTime.now();
 
@@ -879,14 +902,7 @@ class _MyHomePageState extends State<MyHomePage>
       }
       traceLocation('kiosk check sends: ${fix ?? 'no coordinates'}');
 
-      final result = await Api.attendance.stationCheck(
-        bytes: jpeg,
-        latitude: fix?.latitude,
-        longitude: fix?.longitude,
-        accuracy: fix?.accuracy,
-        locationAge: fix?.age,
-        mocked: fix?.mocked,
-      );
+      final result = await _postFrame(jpeg, fix);
 
       if (!mounted) return;
 
@@ -1023,6 +1039,10 @@ class _MyHomePageState extends State<MyHomePage>
       // of the unit to count towards the red card.
       if (error.isUpgradeRequired) return;
 
+      // Refused for want of a session, and a new one did not mend it: the
+      // attestation panel says so ([_attest]), not the fault card.
+      if (error.isAttestRefusal) return;
+
       // 401 invalid key, 403 unknown or disabled device, 503 station access not
       // configured on this server. All three are provisioning problems, not
       // something the person at the camera can fix by standing closer, and every
@@ -1057,6 +1077,37 @@ class _MyHomePageState extends State<MyHomePage>
       if (!mounted) return;
       setState(() {});
       if (kDebugMode) print("Error sending image: $e");
+    }
+  }
+
+  /// Sends one frame with the unit's attestation session.
+  ///
+  /// A 428 means the session was not taken (it ran out, or the server lost
+  /// it): a new one is opened and the same frame is sent once more, so the
+  /// person in front of the camera is not asked to stand there again. Refused
+  /// a second time, the unit stops sending for a while ([StationAttestation.refusedAgain]).
+  Future<StationCheckResult> _postFrame(Uint8List jpeg, CheckFix? fix) async {
+    Future<StationCheckResult> post() => Api.attendance.stationCheck(
+      bytes: jpeg,
+      latitude: fix?.latitude,
+      longitude: fix?.longitude,
+      accuracy: fix?.accuracy,
+      locationAge: fix?.age,
+      mocked: fix?.mocked,
+      session: _attest.session,
+      attest: _attest.frameFields,
+    );
+
+    try {
+      return await post();
+    } on ApiException catch (error) {
+      if (!error.isAttestRefusal || !await _attest.renew()) rethrow;
+    }
+    try {
+      return await post();
+    } on ApiException catch (error) {
+      if (error.isAttestRefusal) _attest.refusedAgain();
+      rethrow;
     }
   }
 
@@ -1184,6 +1235,7 @@ class _MyHomePageState extends State<MyHomePage>
               // None while the location panel is up: nothing is being looked
               // for, and a face marked as found would say otherwise.
               if (!_location.blocksChecks &&
+                  !_attest.blocksChecks &&
                   _hasFaceDetected &&
                   _facesDetected.isNotEmpty &&
                   cameraController != null &&
@@ -1222,10 +1274,12 @@ class _MyHomePageState extends State<MyHomePage>
                     // confirmation card a hundred points off the bottom of the
                     // screen and left it floating in the middle of the preview
                     // instead of sitting on the edge the design puts it on.
-                    // The location panel is the exception: while it is up
-                    // nothing is recorded, and that must be readable even
-                    // under the last confirmations.
-                    if (!_showResult || _location.blocksChecks)
+                    // The location panel and the attestation panel are the
+                    // exception: while one is up nothing is recorded, and that
+                    // must be readable even under the last confirmations.
+                    if (!_showResult ||
+                        _location.blocksChecks ||
+                        _attest.failed)
                       _bottomChrome(isTablet),
                   ],
                 ),
@@ -1385,8 +1439,10 @@ class _MyHomePageState extends State<MyHomePage>
         mainAxisSize: MainAxisSize.min,
         children: [
           // While location is not ready, what is missing and the button that
-          // fixes it, in the hint's place.
+          // fixes it, in the hint's place; while the unit has no attestation
+          // session, that it cannot record anybody.
           _locationPanel(isTablet) ??
+              _attestPanel(isTablet) ??
               IgnorePointer(child: _hintStrip(isTablet)),
           const SizedBox(height: AppSpace.md),
           // Long-press the device line to get back to provisioning.
@@ -1418,6 +1474,22 @@ class _MyHomePageState extends State<MyHomePage>
       busy: _location.isResolving,
       isTablet: isTablet,
       onPressed: () => unawaited(_location.resolve()),
+    );
+  }
+
+  /// That the unit could not be verified and so records nobody, or null while
+  /// it can. No button: it keeps trying by itself, and the reader is whoever
+  /// walks past, who can only tell HR.
+  Widget? _attestPanel(bool isTablet) {
+    final message = _attest.message;
+    if (message == null) return null;
+    return IgnorePointer(
+      child: LocationPanel(
+        copy: LocationPanelCopy(message, null),
+        icon: Icons.gpp_bad_outlined,
+        isTablet: isTablet,
+        onPressed: () {},
+      ),
     );
   }
 

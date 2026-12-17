@@ -80,6 +80,9 @@ LocationPanelCopy? locationPanelCopy(
 /// Drawn on live video like the screens' result card, on the same dark glass,
 /// with the amber of the employee screen's warning hint around it: nobody did
 /// anything wrong, but nothing can be recorded until it is dealt with.
+///
+/// The same panel says why a check could not be attested ([icon] then shows a
+/// shield): the same situation, a check that cannot go until something changes.
 class LocationPanel extends StatelessWidget {
   const LocationPanel({
     super.key,
@@ -87,6 +90,7 @@ class LocationPanel extends StatelessWidget {
     required this.onPressed,
     this.busy = false,
     this.isTablet = false,
+    this.icon = Icons.location_off_outlined,
   });
 
   final LocationPanelCopy copy;
@@ -95,6 +99,9 @@ class LocationPanel extends StatelessWidget {
   /// The button is at work (a dialog asked for by it has not answered yet).
   final bool busy;
   final bool isTablet;
+
+  /// The mark in front of the message.
+  final IconData icon;
 
   /// The app's primary pill ([AppTheme.primaryButtonStyle]: its height, shape
   /// and type) in the camera screens' inverted colours. The primary colour
@@ -161,7 +168,7 @@ class LocationPanel extends StatelessWidget {
                   SizedBox(
                     height: (text.fontSize ?? 16) * (text.height ?? 1.3),
                     child: Icon(
-                      Icons.location_off_outlined,
+                      icon,
                       size: (text.fontSize ?? 16) + 4,
                       color: AppColors.warning,
                     ),

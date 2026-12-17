@@ -9,6 +9,7 @@ import 'config/remembered_login.dart';
 import 'login_page/login_page.dart';
 import 'pages/home_page.dart';
 import 'services/app_update.dart';
+import 'services/attestation/attestation.dart' show AppAttestation;
 import 'services/check_location.dart' show forgetLegacySettingsRefusal;
 import 'shell/app_shell.dart';
 import 'theme/app_system_bars.dart';
@@ -101,6 +102,11 @@ Future<void> main() async {
   // Asks the server for its minimum version once the first frame is up, and
   // again whenever the app comes back to the foreground.
   AppUpdate.instance.attach(navigatorKey);
+
+  // Gets ready to attest checks for whoever is signed in, now and after each
+  // sign-in: Play Integrity prepared on Android, an App Attest key registered
+  // on iOS, both of which take seconds that a check must not wait for.
+  AppAttestation.instance.attach();
 }
 
 class MyApp extends StatelessWidget {

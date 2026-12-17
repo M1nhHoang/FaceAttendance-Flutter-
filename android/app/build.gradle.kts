@@ -109,5 +109,9 @@ dependencies {
     implementation("org.apache.httpcomponents:httpclient:4.5.13")
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    // Play Integrity standard requests: every phone check and every kiosk
+    // session carries a token Google signs for this app on this device
+    // (IntegrityChannel.kt).
+    implementation("com.google.android.play:integrity:1.6.0")
 }
 

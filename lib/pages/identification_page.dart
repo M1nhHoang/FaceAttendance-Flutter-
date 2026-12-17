@@ -10,6 +10,9 @@ import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../api/api.dart';
+import '../api/endpoints/attendance_endpoints.dart' show AttendanceEndpoints;
+import '../services/attestation/attest_messages.dart';
+import '../services/attestation/attestation.dart';
 import '../services/check_location.dart';
 import '../utils/camera_frame.dart';
 import '../utils/camera_input.dart';
@@ -127,6 +130,14 @@ class _IdentificationPageState extends State<IdentificationPage>
   /// The fix the check was sent with, or null when it went without one.
   CheckFix? _sentFix;
 
+  /// Why the last check could not be attested and was not sent, or null.
+  ///
+  /// While it is set the hint gives way to a panel that says so, with a button
+  /// to try again, and no frame is looked at: trying again by itself once a
+  /// second would ask Google or Apple once a second for an answer that has
+  /// just failed, and report the same failure each time.
+  String? _attestBlock;
+
   /// Another route covers this screen, so the location stays paused even if the
   /// app goes to the background and comes back.
   bool _covered = false;
@@ -236,6 +247,10 @@ class _IdentificationPageState extends State<IdentificationPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // A fresh challenge, and the token provider or key ready, while the
+    // camera starts and the person lines up: the check itself then waits a
+    // few hundred milliseconds for its token at most.
+    _warmUpAttestation();
     // The location follows the permission request rather than racing it, so
     // the user is not shown two location dialogs at once.
     _requestPermissions().then((_) {
@@ -243,6 +258,13 @@ class _IdentificationPageState extends State<IdentificationPage>
       initializeCamera();
       _location.start();
     });
+  }
+
+  void _warmUpAttestation() {
+    final subject = AttestSubject.signedIn;
+    if (subject != null) {
+      unawaited(AppAttestation.instance.warmUp(subject));
+    }
   }
 
   @override
@@ -276,6 +298,9 @@ class _IdentificationPageState extends State<IdentificationPage>
     _location.appInactive = state == AppLifecycleState.inactive;
     if (state == AppLifecycleState.resumed) {
       if (!_covered) _location.resume();
+      // The challenge may have run out while the app was away, and the
+      // emergency switch may have changed.
+      _warmUpAttestation();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       _location.pause();
@@ -346,9 +371,10 @@ class _IdentificationPageState extends State<IdentificationPage>
   Future<void> onCameraFrame(CameraImage image) async {
     if (!isCameraStreamActive) return;
     if (_isSending) return;
-    // Location is not ready: nothing may be sent, so nothing is looked for.
-    // The panel says why, and the preview keeps running behind it.
-    if (_location.blocksChecks) return;
+    // Location is not ready, or the last check could not be attested: nothing
+    // may be sent, so nothing is looked for. The panel says why, and the
+    // preview keeps running behind it.
+    if (_location.blocksChecks || _attestBlock != null) return;
 
     // Detection runs on at most one frame in three, and at most once a second:
     // ML Kit in accurate mode does not keep up with the stream, and a backlog
@@ -380,7 +406,7 @@ class _IdentificationPageState extends State<IdentificationPage>
       // Location may have stopped being ready while the detector ran. The
       // panel is up then: this frame is neither shown nor sent, or its
       // brackets would stay frozen on the face behind the panel.
-      if (_location.blocksChecks) return;
+      if (_location.blocksChecks || _attestBlock != null) return;
 
       final now = DateTime.now();
 
@@ -506,14 +532,24 @@ class _IdentificationPageState extends State<IdentificationPage>
 
       _setCapture(_Capture.sending);
 
-      final outcome = await Api.attendance.mobileCheck(
-        bytes: jpeg,
-        latitude: fix?.latitude,
-        longitude: fix?.longitude,
+      // Made once: the attestation is bound to a hash of these very strings
+      // and of these very bytes, and the upload sends the same ones.
+      final fields = AttendanceEndpoints.locationFields(
+        fix?.latitude,
+        fix?.longitude,
         accuracy: fix?.accuracy,
-        locationAge: fix?.age,
+        age: fix?.age,
         mocked: fix?.mocked,
         missing: missing,
+      );
+      final outcome = await AppAttestation.instance.sendCheck(
+        image: jpeg,
+        fields: fields,
+        send: (attest) => Api.attendance.sendMobileCheck(
+          image: jpeg,
+          fields: fields,
+          attest: attest,
+        ),
       );
 
       if (!mounted) return;
@@ -580,6 +616,15 @@ class _IdentificationPageState extends State<IdentificationPage>
       }
       _popSoon(const Duration(seconds: 1));
       return;
+    } on AttestRefusal catch (refusal) {
+      // Not attested, so not sent (or refused for it). The panel says why
+      // until the person asks to try again.
+      if (!mounted) return;
+      setState(() {
+        _attestBlock = refusal.message;
+        _hasFaceDetected = false;
+        _facesDetected = [];
+      });
     } on ApiException catch (error) {
       if (!mounted) return;
 
@@ -787,6 +832,7 @@ class _IdentificationPageState extends State<IdentificationPage>
               // None while the location panel is up: nothing is being looked
               // for, and a face marked as found would say otherwise.
               if (!_location.blocksChecks &&
+                  _attestBlock == null &&
                   _hasFaceDetected &&
                   _facesDetected.isNotEmpty &&
                   cameraController != null &&
@@ -821,7 +867,10 @@ class _IdentificationPageState extends State<IdentificationPage>
                 left: gutter,
                 right: gutter,
                 bottom: AppSpace.section,
-                child: _locationPanel(isTablet) ?? _hintStrip(isTablet),
+                child:
+                    _locationPanel(isTablet) ??
+                    _attestPanel(isTablet) ??
+                    _hintStrip(isTablet),
               ),
 
               if (_showResult)
@@ -924,6 +973,23 @@ class _IdentificationPageState extends State<IdentificationPage>
       busy: _location.isResolving,
       isTablet: isTablet,
       onPressed: () => unawaited(_location.resolve()),
+    );
+  }
+
+  /// Why the last check was not sent for want of an attestation, with the
+  /// button that tries again, or null when nothing stops a check.
+  Widget? _attestPanel(bool isTablet) {
+    final message = _attestBlock;
+    if (message == null) return null;
+    return LocationPanel(
+      copy: LocationPanelCopy(message, AttestText.retry),
+      icon: Icons.gpp_maybe_outlined,
+      isTablet: isTablet,
+      onPressed: () {
+        setState(() => _attestBlock = null);
+        // Asked again rather than trusted: the switch may be on by now.
+        _warmUpAttestation();
+      },
     );
   }
 

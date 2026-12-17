@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import '../config/app_config.dart';
+import '../config/app_platform.dart';
 import '../config/app_version.dart';
 import 'api_exception.dart';
 import 'models/json_read.dart';
@@ -46,6 +47,9 @@ class ApiEnvelope {
 ///   * kiosk checks carry `X-Station-Key` and `X-Device-Code` instead of a login;
 ///   * every request says which version of the app sent it (`X-App-Version`),
 ///     and a 426 means the server no longer takes checks from this version;
+///   * every request says which platform sent it (`X-App-Platform`), which with
+///     the version tells the server whether a check must be attested; a 428
+///     names why an unattested one was refused ([ApiException.attest]);
 ///   * images are endpoints with `image/jpeg`, not base64 inside JSON.
 class ApiClient {
   ApiClient._();
@@ -140,6 +144,22 @@ class ApiClient {
         signalUnauthorized && _signalsSignOut(station: station),
   );
 
+  /// Post [fields] as an ordinary form (`application/x-www-form-urlencoded`):
+  /// the kiosk's attestation session, whose values are form fields like a
+  /// check's and carry no image.
+  Future<ApiEnvelope> postForm(
+    String path, {
+    required Map<String, String> fields,
+    bool station = false,
+    bool signalUnauthorized = true,
+  }) => _send(
+    () => _http
+        .post(uri(path), headers: _headers(station: station), body: fields)
+        .timeout(timeout),
+    signalUnauthorized:
+        signalUnauthorized && _signalsSignOut(station: station),
+  );
+
   Future<ApiEnvelope> patch(String path, {Map<String, dynamic>? body}) => _send(
     () => _http
         .patch(
@@ -162,13 +182,15 @@ class ApiClient {
   /// Every route that looks at a face takes the frame this way under the field
   /// name `image`, with any extra values -- `lat`, `lng` -- as sibling fields.
   /// Give either [filePath] (a camera capture on disk) or [bytes] (a frame
-  /// already in memory).
+  /// already in memory). [headers] go on top of the usual ones: a kiosk's
+  /// attestation session (`X-Station-Session`).
   Future<ApiEnvelope> postImage(
     String path, {
     String? filePath,
     List<int>? bytes,
     String filename = 'frame.jpg',
     Map<String, String>? fields,
+    Map<String, String>? headers,
     bool station = false,
   }) async {
     if (filePath == null && bytes == null) {
@@ -176,6 +198,7 @@ class ApiClient {
     }
     final request = http.MultipartRequest('POST', uri(path))
       ..headers.addAll(_headers(station: station))
+      ..headers.addAll(headers ?? const {})
       ..fields.addAll(fields ?? const {});
 
     request.files.add(
@@ -246,7 +269,7 @@ class ApiClient {
   /// image widget on that screen would otherwise send nothing and be refused;
   /// the station headers are ignored by every route that does not ask for them.
   Map<String, String> get imageHeaders => {
-    ..._versionHeader,
+    ..._appHeaders,
     ...Session.instance.authHeaders,
     ...StationConfig.instance.headers,
   };
@@ -258,7 +281,7 @@ class ApiClient {
   Future<bool> ping() async {
     try {
       final response = await _http
-          .get(Uri.parse('${AppConfig.apiRoot}/'), headers: _versionHeader)
+          .get(Uri.parse('${AppConfig.apiRoot}/'), headers: _appHeaders)
           .timeout(const Duration(seconds: 8));
       return response.statusCode == 200;
     } catch (_) {
@@ -271,18 +294,28 @@ class ApiClient {
   Map<String, String> _headers({bool station = false, bool json = false}) => {
     'Accept': 'application/json',
     if (json) 'Content-Type': 'application/json',
-    ..._versionHeader,
+    ..._appHeaders,
     ...Session.instance.authHeaders,
     if (station) ...StationConfig.instance.headers,
   };
 
-  /// `X-App-Version: 1.0.6`, on every request, the multipart check uploads
-  /// included: the server refuses a check from a version below its minimum
-  /// (426), and an app that says nothing counts as below it. Empty only when
+  /// `X-App-Version: 1.0.6` and `X-App-Platform: android`, on every request,
+  /// the multipart check uploads included.
+  ///
+  /// The version: the server refuses a check from a version below its minimum
+  /// (426), and an app that says nothing counts as below it. Left out only when
   /// the platform could not say which version this is (see [AppVersion.load]).
-  static Map<String, String> get _versionHeader {
+  ///
+  /// The platform: from 1.0.6 on, a check from a platform the server verifies
+  /// must carry an attestation of that platform's kind. Left out on a build
+  /// that is neither Android nor iOS ([AppPlatform.wire]).
+  static Map<String, String> get _appHeaders {
     final version = AppVersion.name;
-    return version == null ? const {} : {'X-App-Version': version};
+    final platform = AppPlatform.wire;
+    return {
+      'X-App-Version': ?version,
+      'X-App-Platform': ?platform,
+    };
   }
 
   Future<ApiEnvelope> _send(
@@ -352,6 +385,7 @@ class ApiClient {
     throw ApiException(
       asStringOrNull(payload['error']) ?? 'request failed',
       statusCode: response.statusCode,
+      attest: asStringOrNull(payload['attest']),
     );
   }
 

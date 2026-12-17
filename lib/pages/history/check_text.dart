@@ -6,8 +6,8 @@ import 'day_facts.dart';
 /// The machine and the position are two lines and never one joined by a dot
 /// (3.2.4). The position reads the way the web page's timeline does: for a kiosk,
 /// where it stands (`device_location`); for a phone, the coordinates to five places
-/// (`gpsOf` in `app.js`) then the accuracy in whole metres in brackets, and a "Vị
-/// trí giả" label when the phone said the fix was mocked. A check with neither says
+/// (`gpsOf` in `app.js`) then the accuracy in whole metres in brackets, and labels
+/// for what the check may say about itself ([tags]). A check with neither says
 /// "Chưa có vị trí", as the boards do (decisions D7 and D29).
 extension CheckText on TimeCheck {
   /// The first line: which machine took the check.
@@ -96,6 +96,26 @@ extension CheckText on TimeCheck {
   /// A phone check sent without a position, in a group with an office. Only an
   /// explicit true counts: false has a position, null is not judged.
   bool get isNoLocation => noLocation == true;
+
+  /// The labels beside the check's place, the web page's chips, in the order
+  /// they are drawn: where it was made (red: "Ngoài phạm vi", "Không có vị
+  /// trí"), then what may have been faked (yellow: "Ứng dụng không hợp lệ",
+  /// "Thiết bị không hợp lệ", "Vị trí giả"), then what is only worth knowing
+  /// (grey: "Máy bảo mật thấp", "Thiếu mã xác thực"). Everybody who can see the
+  /// check sees them, the employee included (the user's decision, 2026-12-16).
+  List<DayChip> get tags => [
+    if (isOutside) const DayChip('Ngoài phạm vi', DayChipTone.bad),
+    if (isNoLocation) const DayChip('Không có vị trí', DayChipTone.bad),
+    if (integrity == 'app_not_genuine')
+      const DayChip('Ứng dụng không hợp lệ', DayChipTone.warn),
+    if (integrity == 'device_failed')
+      const DayChip('Thiết bị không hợp lệ', DayChipTone.warn),
+    if (hasMockedPosition) const DayChip('Vị trí giả', DayChipTone.warn),
+    if (integrity == 'device_basic')
+      const DayChip('Máy bảo mật thấp', DayChipTone.neutral),
+    if (integrity == 'missing')
+      const DayChip('Thiếu mã xác thực', DayChipTone.neutral),
+  ];
 
   /// "Cách văn phòng 1.2 km", under the coordinates of a check made outside the
   /// office, as the web page prints it; null for every other check.

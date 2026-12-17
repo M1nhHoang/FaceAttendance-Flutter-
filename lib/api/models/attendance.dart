@@ -87,6 +87,16 @@ class TimeCheck {
   /// or a group with no office).
   final bool? noLocation;
 
+  /// What the attestation the check came with proved, as the server judged it:
+  /// "ok", "app_not_genuine" (the app is not the store's), "device_failed" (the
+  /// device fails Google's integrity check), "device_basic" (it passes only
+  /// the basic one), "missing" (none came: taken while the emergency switch
+  /// was on), "pending" (not judged yet), or null (a check from before
+  /// attestation, a manual one, or one from a server that does not verify).
+  /// Kept as the server's word: a value this build does not know shows
+  /// nothing.
+  final String? integrity;
+
   const TimeCheck({
     required this.id,
     required this.loggedAt,
@@ -107,6 +117,7 @@ class TimeCheck {
     this.outside,
     this.distanceM,
     this.noLocation,
+    this.integrity,
   });
 
   factory TimeCheck.fromJson(Map<String, dynamic> json) => TimeCheck(
@@ -137,6 +148,7 @@ class TimeCheck {
     noLocation: json['no_location'] is bool
         ? json['no_location'] as bool
         : null,
+    integrity: asStringOrNull(json['integrity']),
   );
 
   bool get hasCoordinates => latitude != null && longitude != null;

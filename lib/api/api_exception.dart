@@ -31,11 +31,23 @@ class ApiException implements Exception {
   /// Set when the failure happened below HTTP -- no route, DNS, timeout.
   final bool isNetwork;
 
-  const ApiException(this.rawMessage, {this.statusCode, this.isNetwork = false});
+  /// Why the server refused a check for want of attestation, beside a 428:
+  /// "missing", "unsupported", "challenge", "register" or, at a kiosk, "session";
+  /// "google" beside a 503 from the kiosk's session route. Null for every other
+  /// answer.
+  final String? attest;
+
+  const ApiException(
+    this.rawMessage, {
+    this.statusCode,
+    this.isNetwork = false,
+    this.attest,
+  });
 
   const ApiException.network(this.rawMessage)
     : statusCode = null,
-      isNetwork = true;
+      isNetwork = true,
+      attest = null;
 
   /// The session token is missing, expired, or names a deactivated account.
   /// The only correct response is to sign in again -- retrying will not help.
@@ -63,6 +75,10 @@ class ApiException implements Exception {
   /// takes no checks from it. The client has already opened the update dialog
   /// (`ApiClient.onUpgradeRequired`); a screen only has to stay quiet.
   bool get isUpgradeRequired => statusCode == 426;
+
+  /// The server refused a check because it carried no valid attestation (428).
+  /// [attest] says why.
+  bool get isAttestRefusal => statusCode == 428;
 
   /// This account has no enrolled face, so no frame will ever be recognised.
   ///

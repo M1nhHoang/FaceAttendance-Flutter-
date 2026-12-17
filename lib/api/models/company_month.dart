@@ -41,6 +41,8 @@ class SheetCell {
     this.outside = false,
     this.noLocation = false,
     this.locationNote = '',
+    this.suspect = false,
+    this.suspectNote = '',
     this.shifts,
     this.absentShifts = 0,
     this.uncheckedShifts = 0,
@@ -74,6 +76,8 @@ class SheetCell {
       outside: json['outside'] != null,
       noLocation: json['no_location'] != null,
       locationNote: asString(json['location_note']),
+      suspect: asBool(json['suspect']),
+      suspectNote: asString(json['suspect_note']),
       // A day read against shifts; none of the three on a server from before them.
       shifts: ShiftFact.listFrom(json['shifts'], date),
       absentShifts: asInt(json['absent_shifts']),
@@ -129,6 +133,14 @@ class SheetCell {
   /// The server's sentence about those checks; empty when neither.
   final String locationNote;
 
+  /// A check of the day may have been faked: the app was not the store's, the
+  /// device failed Google's integrity check, or the position was mocked. The
+  /// calendar's yellow corner.
+  final bool suspect;
+
+  /// What made the day [suspect], one sentence a line; empty when it is not.
+  final String suspectNote;
+
   /// Each shift of a day read against shifts, or null (see [TimesheetDay.shifts]).
   final List<ShiftFact>? shifts;
 
@@ -138,8 +150,9 @@ class SheetCell {
 
   bool get hasRow => status != null;
 
-  /// What [SheetDay] keeps of the cell: the credit, the day-off flag and the
-  /// marks about where the day's phone checks were made.
+  /// What [SheetDay] keeps of the cell: the credit, the day-off flag, the marks
+  /// about where the day's phone checks were made, and whether any may have
+  /// been faked.
   SheetDay toSheetDay() => SheetDay(
     date: date,
     credit: credit,
@@ -147,6 +160,8 @@ class SheetCell {
     outside: outside,
     noLocation: noLocation,
     locationNote: locationNote,
+    suspect: suspect,
+    suspectNote: suspectNote,
   );
 
   /// The cell as the row `GET /timesheets` would have sent for it, or null when the

@@ -3,8 +3,11 @@ package ai.azvision.faceattendance
 import android.os.Bundle
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
+    private var integrity: IntegrityChannel? = null
+
     /**
      * Hold the display on for as long as the app is in front.
      *
@@ -23,5 +26,21 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    /**
+     * Play Integrity for the check screens (`IntegrityChannel`). Registered with
+     * the engine rather than as a plugin: it is this app's own code and nothing
+     * else uses it.
+     */
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        integrity = IntegrityChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        integrity?.dispose()
+        integrity = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 }

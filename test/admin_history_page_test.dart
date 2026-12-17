@@ -2474,6 +2474,59 @@ void main() {
       expect(_filterOn(tester), 'Không có vị trí');
     });
 
+    testWidgets('a check that may have been faked: yellow labels on the person\'s '
+        'line, and the kind "Nghi gian lận"', (tester) async {
+      await _pump(
+        tester,
+        _FakeServer(
+          people: markedToday({
+            'Hồ Lê Minh Hoàng': {
+              'suspect': true,
+              'suspect_note':
+                  'Ứng dụng chấm công của người này có thể đã bị sửa để gian lận\n'
+                  'Người này đã dùng ứng dụng giả vị trí khi chấm công',
+            },
+            'Võ Ngọc Đức': {
+              'outside': {'first': true, 'last': false, 'others': <String>[]},
+              'location_note': 'Chấm công ngoài phạm vi công ty',
+              'suspect': true,
+              'suspect_note':
+                  'Thiết bị của người này có thể đã bị chỉnh sửa để gian lận và '
+                  'can thiệp vào kết quả chấm công',
+            },
+          }),
+        ),
+      );
+
+      AzTagTone tone(String label) =>
+          tester.widget<AzTag>(find.widgetWithText(AzTag, label)).tone;
+      expect(tone('Ứng dụng không hợp lệ'), AzTagTone.yellow);
+      expect(tone('Vị trí giả'), AzTagTone.yellow);
+      expect(tone('Thiết bị không hợp lệ'), AzTagTone.yellow);
+      // The red label of the same line stays red, and comes first (on the same
+      // line, or the yellow one wraps under it).
+      expect(tone('Ngoài phạm vi'), AzTagTone.red);
+      final red = tester.getRect(find.text('Ngoài phạm vi'));
+      final yellow = tester.getRect(find.text('Thiết bị không hợp lệ'));
+      expect(
+        yellow.top > red.bottom || (yellow.top == red.top && yellow.left > red.right),
+        isTrue,
+        reason: 'red $red, yellow $yellow',
+      );
+
+      expect(await _chips(tester), [
+        'Tất cả 5',
+        'Chưa có giờ ra 3',
+        'Ngoài phạm vi văn phòng 1',
+        'Nghi gian lận 2',
+        'Chưa chấm công 2',
+      ]);
+      await _tapChip(tester, 'Nghi gian lận');
+      expect(_people(tester), ['Võ Ngọc Đức', 'Hồ Lê Minh Hoàng']);
+      expect(_filterOn(tester), 'Nghi gian lận');
+      expect(tester.widget<AzFilterButton>(_filterButton).count, 2);
+    });
+
     testWidgets('is round with nothing chosen, and only as wide as its words once a '
         'kind is', (tester) async {
       await _pump(tester, _FakeServer());

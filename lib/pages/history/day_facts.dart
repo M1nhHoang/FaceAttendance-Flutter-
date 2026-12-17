@@ -39,6 +39,16 @@ class DayChip {
 /// Which side of a day a check is: what it was made for.
 enum CheckSide { arrival, departure }
 
+/// The folded corner of a day's tile, the web page's: what a check of the day
+/// says about itself. One corner per tile; [suspect] wins over [place].
+enum CornerMark {
+  /// Yellow: a check may have been faked (the app, the device, the position).
+  suspect,
+
+  /// Red: a phone check made outside the office, or without a position.
+  place,
+}
+
 /// What a day's departure is, by the one rule every view of the web page shares
 /// (`departureOf` in `app.js`).
 enum DepartureState {
@@ -242,6 +252,48 @@ class DayFacts {
   /// The server's sentence about those checks, one line each ("Chấm công ngoài
   /// phạm vi công ty"); empty when the day has no mark.
   String get locationNote => sheet?.locationNote ?? '';
+
+  /// A check of the day may have been faked, as the server judged it: an app
+  /// that is not the store's, a device that fails Google's integrity check, or
+  /// a mocked position. Display only: no score changes.
+  bool get isSuspect => sheet?.suspect ?? false;
+
+  /// The server's sentences about what made the day [isSuspect], one a line.
+  String get suspectNote => sheet?.suspectNote ?? '';
+
+  /// The tile's corner, if any: yellow for a suspect day, which wins over the
+  /// red of a check made outside the office or without a position.
+  CornerMark? get cornerMark {
+    if (isSuspect) return CornerMark.suspect;
+    if (hasPlaceMark) return CornerMark.place;
+    return null;
+  }
+
+  /// The labels a list of the day's people puts under a suspect person's name,
+  /// the same as the day panel puts beside the check: one for each sentence of
+  /// [suspectNote] in its order ("Ứng dụng không hợp lệ", "Thiết bị không hợp
+  /// lệ", "Vị trí giả"), all yellow. A sentence this build does not know adds
+  /// nothing, and a suspect day with none it knows says "Nghi gian lận".
+  List<DayChip> get suspectChips {
+    if (!isSuspect) return const [];
+    final chips = <DayChip>[];
+    for (final line in suspectNote.split('\n')) {
+      final text = line.trim();
+      final label = text.startsWith('Ứng dụng')
+          ? 'Ứng dụng không hợp lệ'
+          : text.startsWith('Thiết bị')
+          ? 'Thiết bị không hợp lệ'
+          : text.contains('giả vị trí')
+          ? 'Vị trí giả'
+          : null;
+      if (label == null) continue;
+      final chip = DayChip(label, DayChipTone.warn);
+      if (!chips.contains(chip)) chips.add(chip);
+    }
+    return chips.isEmpty
+        ? const [DayChip('Nghi gian lận', DayChipTone.warn)]
+        : chips;
+  }
 
   /// Whether a tap can open it. A day with a row has something to say, and today
   /// can be opened even when it is "Chưa chấm công". Today as a day off with no
@@ -642,14 +694,19 @@ class DayFacts {
   String get semanticLabel => 'Ngày ${date.day}: $description';
 
   /// The same sentence without the day in front of it, for a row that names whose
-  /// day it is in its own words: "vào 07:37, ra không có". The server's sentence
-  /// about where the checks were made follows, as the page reads it out
-  /// (`offsiteSpoken` in `app.js`).
-  String get description => _description + _placeSpoken;
+  /// day it is in its own words: "vào 07:37, ra không có". The server's sentences
+  /// about the day's checks follow, as the page reads them out (`offsiteSpoken` in
+  /// `app.js`): what may have been faked first, then where the checks were made,
+  /// in the order the page's note under the corner lists them.
+  String get description => _description + _notesSpoken;
 
-  /// ", chấm công ngoài phạm vi công ty", or nothing.
-  String get _placeSpoken {
-    final lines = locationNote.split('\n').where((line) => line.isNotEmpty);
+  /// ", ứng dụng chấm công của người này ..., chấm công ngoài phạm vi công ty",
+  /// or nothing.
+  String get _notesSpoken {
+    final lines = [
+      ...suspectNote.split('\n'),
+      ...locationNote.split('\n'),
+    ].map((line) => line.trim()).where((line) => line.isNotEmpty);
     return lines
         .map((line) => ', ${line[0].toLowerCase()}${line.substring(1)}')
         .join();

@@ -200,6 +200,8 @@ class SheetDay {
     this.outside = false,
     this.noLocation = false,
     this.locationNote = '',
+    this.suspect = false,
+    this.suspectNote = '',
   });
 
   factory SheetDay.fromJson(Map<String, dynamic> json) => SheetDay(
@@ -212,6 +214,9 @@ class SheetDay {
     outside: json['outside'] != null,
     noLocation: json['no_location'] != null,
     locationNote: asString(json['location_note']),
+    // Neither on a server from before attestation: nothing is suspect.
+    suspect: asBool(json['suspect']),
+    suspectNote: asString(json['suspect_note']),
   );
 
   /// The calendar day.
@@ -239,6 +244,17 @@ class SheetDay {
   /// checks between the arrival and the departure, "Chấm công lúc 10:30, 14:10
   /// không có vị trí". Empty when neither.
   final String locationNote;
+
+  /// A check of the day may have been faked: made with an app that is not the
+  /// store's, on a device that fails Google's integrity check, or with a mocked
+  /// position. The web page's yellow corner. Display only: it changes no score.
+  final bool suspect;
+
+  /// What made the day [suspect], one sentence a line, from a fixed set and in
+  /// its order: "Ứng dụng chấm công của người này có thể đã bị sửa để gian
+  /// lận", "Thiết bị của người này có thể đã bị chỉnh sửa ...", "Người này đã
+  /// dùng ứng dụng giả vị trí khi chấm công". Empty when it is not.
+  final String suspectNote;
 
   /// Half a day's credit: the page's "Nửa ngày công".
   bool get isHalfDay => credit == '0.5';

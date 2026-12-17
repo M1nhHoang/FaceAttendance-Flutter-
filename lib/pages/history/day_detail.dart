@@ -684,9 +684,9 @@ class _PlaceBlock extends StatelessWidget {
 /// from the office a check made outside it was, then "Mở bản đồ" when the check has
 /// coordinates ([_MapLink]), then (for HR and admin) what was written about the
 /// check and who wrote it, each on a line of its own. The labels the web page puts
-/// beside the time follow the position: "Ngoài phạm vi" for a check made outside
-/// the office, "Không có vị trí" for a phone check sent without a position, and
-/// "Vị trí giả" for a mocked position.
+/// beside the time follow the position ([CheckText.tags]): red "Ngoài phạm vi" and
+/// "Không có vị trí", yellow "Ứng dụng không hợp lệ", "Thiết bị không hợp lệ" and
+/// "Vị trí giả", grey "Máy bảo mật thấp" and "Thiếu mã xác thực".
 class _PlaceLines extends StatelessWidget {
   const _PlaceLines({
     required this.check,
@@ -715,11 +715,7 @@ class _PlaceLines extends StatelessWidget {
     // vị trí" would say the same thing twice.
     final line = check.isNoLocation ? null : check.placeLine;
     final distance = check.distanceLine;
-    final tags = [
-      if (check.isOutside) 'Ngoài phạm vi',
-      if (check.isNoLocation) 'Không có vị trí',
-      if (check.hasMockedPosition) 'Vị trí giả',
-    ];
+    final tags = check.tags;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -743,7 +739,11 @@ class _PlaceLines extends StatelessWidget {
             runSpacing: 4,
             children: [
               for (final tag in tags)
-                AzTag(tag, tone: AzTagTone.red, compact: true),
+                AzTag(
+                  tag.label,
+                  tone: _Heading._tone(tag.tone),
+                  compact: true,
+                ),
             ],
           ),
         // What HR wrote, then who entered it: the web page's order for a manual

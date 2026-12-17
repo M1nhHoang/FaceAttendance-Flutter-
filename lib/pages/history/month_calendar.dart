@@ -278,13 +278,18 @@ class _DayCell extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
-            // The web page's red corner (`.tile.offsite`): a phone check of the
-            // day was made outside the office, or with location switched off.
+            // The web page's folded corner: red (`.tile.offsite`) when a phone
+            // check of the day was made outside the office or without a
+            // position, yellow when a check may have been faked, which wins.
             // Drawn over the tile, it takes no room from the times; the tile's
             // rounded corner trims its tip. What it means is said in the day's
             // panel and read out with the tile.
             child: CustomPaint(
-              foregroundPainter: facts.hasPlaceMark ? const _CornerMark() : null,
+              foregroundPainter: switch (facts.cornerMark) {
+                CornerMark.suspect => const _CornerMark(_CornerMark.suspect),
+                CornerMark.place => const _CornerMark(_CornerMark.place),
+                null => null,
+              },
               child: CustomPaint(
                 foregroundPainter: colors.dashed
                     ? _DashedBorder(color: colors.border, radius: scale.radius)
@@ -327,13 +332,19 @@ class _DayCell extends StatelessWidget {
   }
 }
 
-/// The red corner of a tile whose day has a phone check made outside the office,
-/// or with location switched off: a triangle 12 on a side in the top right, the
-/// web page's `.tile.offsite::after` in its colour (`--tile-offsite`).
+/// The corner of a tile: a triangle 12 on a side in the top right, the web
+/// page's `.tile.offsite::after`. Red ([place], `--tile-offsite`) for a phone
+/// check made outside the office or without a position; yellow ([suspect]) for
+/// a check that may have been faked.
 class _CornerMark extends CustomPainter {
-  const _CornerMark();
+  const _CornerMark(this.color);
+
+  static const Color place = AppPalette.dangerAlert;
+  static const Color suspect = AppPalette.warnLine;
 
   static const double side = 12;
+
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -342,11 +353,11 @@ class _CornerMark extends CustomPainter {
       ..lineTo(size.width, 0)
       ..lineTo(size.width, side)
       ..close();
-    canvas.drawPath(path, Paint()..color = AppPalette.dangerAlert);
+    canvas.drawPath(path, Paint()..color = color);
   }
 
   @override
-  bool shouldRepaint(_CornerMark old) => false;
+  bool shouldRepaint(_CornerMark old) => old.color != color;
 }
 
 /// A time on a tile, with the small "+1" the web page puts after one that fell on

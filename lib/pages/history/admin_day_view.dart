@@ -760,9 +760,10 @@ class _PersonLine extends StatelessWidget {
                       // A name is not cut short: it is what the line is about.
                       Text(day.name, style: AppType.bodyStrong),
                       if (group != null) Text(group, style: AppType.caption),
-                      // Where the day's phone checks were made, in the words of
-                      // the day's panel. The times on the right keep their place.
-                      if (facts.hasPlaceMark)
+                      // Where the day's phone checks were made, and what may
+                      // have been faked, in the words of the day's panel. The
+                      // times on the right keep their place.
+                      if (facts.hasPlaceMark || facts.isSuspect)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
                           child: Wrap(
@@ -779,6 +780,12 @@ class _PersonLine extends StatelessWidget {
                                 const AzTag(
                                   'Không có vị trí',
                                   tone: AzTagTone.red,
+                                  compact: true,
+                                ),
+                              for (final chip in facts.suspectChips)
+                                AzTag(
+                                  chip.label,
+                                  tone: AzTagTone.yellow,
                                   compact: true,
                                 ),
                             ],

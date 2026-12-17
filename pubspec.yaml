@@ -30,7 +30,9 @@ publish_to: 'none'
 # because a released version takes no more builds. 20 for the build that adds the
 # whole-frame photos and "Mở bản đồ", in case 19 already went to TestFlight.
 # 21 for the ML Kit upgrade that fixes the iOS first-run crash of build 20.
-version: 1.0.5+21
+# 1.0.6+22: shifts, the location gate, the forced update and app attestation
+# (Play Integrity, App Attest), released together as one forced update.
+version: 1.0.6+22
 
 environment:
   sdk: ^3.8.1
@@ -74,6 +76,9 @@ dependencies:
   # compared with the server's minimum (forced update). Already locked as a
   # transitive dependency of firebase_core at this version.
   package_info_plus: ^8.3.1
+  # SHA-256 of a check's client data and photo, which the attestation token is
+  # bound to (services/attestation). Already locked as a transitive dependency.
+  crypto: ^3.0.7
 
 dev_dependencies:
   flutter_test:

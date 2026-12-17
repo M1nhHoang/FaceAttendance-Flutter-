@@ -42,6 +42,16 @@ abstract final class AppConfig {
 
   static const String appName = 'AZ Vision';
 
+  /// The Google Cloud project Play Integrity issues this app's tokens for:
+  /// `attendance-dee0e`, the company's own project, which is linked to the app
+  /// in Play Console. The server decodes the tokens with a service account of
+  /// the same project. Override at build time with
+  /// `--dart-define=PLAY_CLOUD_PROJECT_NUMBER=...`.
+  static const int playCloudProjectNumber = int.fromEnvironment(
+    'PLAY_CLOUD_PROJECT_NUMBER',
+    defaultValue: 220580536792,
+  );
+
   // The version is not a constant here: it is read from the installed package
   // at start. See `AppVersion`.
 
